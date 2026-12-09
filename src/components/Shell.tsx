@@ -1,20 +1,24 @@
+import { useEffect } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
+import { useStore } from '../state/store'
+import { ChatPanel } from './ChatPanel'
 import { Icon, type IconName } from './Icon'
 
-// Only Home is built so far; the other tabs come next, in order.
+// List and Kitchen come next, in order.
 const tabs: { label: string; to?: string; icon: IconName }[] = [
   { label: 'Home', to: '/', icon: 'home' },
-  { label: 'Plan', icon: 'plan' },
+  { label: 'Plan', to: '/plan', icon: 'plan' },
   { label: 'List', icon: 'list' },
   { label: 'Kitchen', icon: 'kitchen' },
 ]
 
 function Tabs({ className }: { className: string }) {
+  const { openChat, chatOpen } = useStore()
   return (
     <nav className={className} aria-label="Main">
       {tabs.map((t) =>
         t.to ? (
-          <NavLink key={t.label} to={t.to} end={false} className="tab">
+          <NavLink key={t.label} to={t.to} end={t.to === '/'} className="tab">
             <Icon name={t.icon} size={20} />
             <span>{t.label}</span>
           </NavLink>
@@ -25,11 +29,19 @@ function Tabs({ className }: { className: string }) {
           </span>
         ),
       )}
+      <button className={`tab tab--chat ${chatOpen ? 'active' : ''}`} onClick={() => openChat()} aria-haspopup="dialog">
+        <Icon name="chat" size={20} />
+        <span>Chat</span>
+      </button>
     </nav>
   )
 }
 
 export function Shell() {
+  const { openChat } = useStore()
+  // Links ending in #chat open the chat over the page
+  useEffect(() => { if (window.location.hash === '#chat') openChat() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="shell">
       <header className="topbar">
@@ -43,6 +55,7 @@ export function Shell() {
         <Outlet />
       </main>
       <Tabs className="tabs tabs--bottom" />
+      <ChatPanel />
     </div>
   )
 }

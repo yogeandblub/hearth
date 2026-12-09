@@ -26,6 +26,7 @@ export interface Deal {
   key: string
   store: string
   save: string
+  amount: number // dollars saved
 }
 
 export interface PlannedMeal {
@@ -46,4 +47,8 @@ export interface Approval {
   id: string
   text: string
   action: string
+  // Optional change to this week's plan when approved; day is relative to today
+  effect?: { dayOffset: number; slot: Slot; recipeId: string }
 }
+
+export type Week = 'this' | 'next'

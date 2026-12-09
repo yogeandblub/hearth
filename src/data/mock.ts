@@ -44,11 +44,17 @@ export const pantry: Record<string, PantryItem> = {
 }
 
 export const deals: Deal[] = [
-  { key: 'salmon', store: 'Market Basket', save: '$4.00 off' },
-  { key: 'coconut-milk', store: 'Stop & Shop', save: '$0.75 off' },
-  { key: 'berries', store: 'Market Basket', save: '2 for $6' },
-  { key: 'limes', store: 'Stop & Shop', save: '5 for $2' },
+  { key: 'salmon', store: 'Market Basket', save: '$4.00 off', amount: 4 },
+  { key: 'coconut-milk', store: 'Stop & Shop', save: '$0.75 off', amount: 0.75 },
+  { key: 'berries', store: 'Market Basket', save: '2 for $6', amount: 2 },
+  { key: 'limes', store: 'Stop & Shop', save: '5 for $2', amount: 1 },
 ]
+
+// Typical shelf prices for items the household usually has to buy
+export const prices: Record<string, number> = {
+  salmon: 12, 'green-beans': 2.5, scallions: 1.2, 'coconut-milk': 2.25, berries: 5,
+  cucumber: 1, cabbage: 2, limes: 2.5, mushrooms: 3,
+}
 
 const i = (key: string, name: string, qty: string) => ({ key, name, qty })
 
@@ -140,9 +146,20 @@ export const plan: PlannedMeal[][] = [
   [{ slot: 'Breakfast', recipeId: 'overnight-oats' }, { slot: 'Dinner', recipeId: 'lemony-pasta' }],
 ]
 
+// Next week, drafted by the agent and waiting for approval
+export const nextPlan: PlannedMeal[][] = [
+  [{ slot: 'Breakfast', recipeId: 'overnight-oats' }, { slot: 'Dinner', recipeId: 'lemony-pasta' }],
+  [{ slot: 'Lunch', recipeId: 'hummus-wraps' }, { slot: 'Dinner', recipeId: 'fried-rice' }],
+  [{ slot: 'Breakfast', recipeId: 'yogurt-bowl' }, { slot: 'Dinner', recipeId: 'chickpea-curry' }],
+  [{ slot: 'Dinner', recipeId: 'spinach-frittata' }],
+  [{ slot: 'Lunch', recipeId: 'hummus-wraps' }, { slot: 'Dinner', recipeId: 'miso-salmon' }],
+  [{ slot: 'Breakfast', recipeId: 'lemon-shakshuka' }, { slot: 'Dinner', recipeId: 'black-bean-tacos' }],
+  [{ slot: 'Breakfast', recipeId: 'yogurt-bowl' }, { slot: 'Dinner', recipeId: 'lemon-chicken' }],
+]
+
 export const approvals: Approval[] = [
   { id: 'salmon-deal', text: 'Salmon is $4 off at Market Basket this week. Keep the miso salmon on Thursday and clip the coupon?', action: 'Clip and keep' },
-  { id: 'spinach-move', text: 'The spinach runs out after tomorrow. Move the spinach frittata up to tomorrow morning?', action: 'Move it' },
+  { id: 'spinach-move', text: 'The spinach runs out after tomorrow. Move the spinach frittata up to tomorrow morning?', action: 'Move it', effect: { dayOffset: 1, slot: 'Breakfast', recipeId: 'spinach-frittata' } },
 ]
 
 export const week = { spent: 64, saved: 11.5 }

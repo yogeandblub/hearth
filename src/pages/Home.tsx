@@ -1,18 +1,20 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { approvals as initialApprovals, pantry, plan, profile, recipeById, recipes, week } from '../data/mock'
+import { pantry, profile, recipeById, recipes, week } from '../data/mock'
 import { Icon } from '../components/Icon'
 import { MealCard, MealRow } from '../components/MealCard'
 import { dateFor, longDate, shortDay, todayIndex } from '../lib/dates'
+import { useStore } from '../state/store'
 
 export function Home() {
   const today = todayIndex()
   const [selected, setSelected] = useState(Math.min(today + 1, 6))
-  const [approvals, setApprovals] = useState(initialApprovals)
+  const { approvals, resolveApproval, weeks } = useStore()
+  const plan = weeks.this
   const [done, setDone] = useState<string | null>(null)
 
   const resolve = (id: string, accepted: boolean) => {
-    setApprovals((a) => a.filter((x) => x.id !== id))
+    resolveApproval(id, accepted)
     setDone(accepted ? 'Done. The plan and list are updated.' : 'Okay, nothing changed.')
   }
 
@@ -37,7 +39,10 @@ export function Home() {
           </section>
 
           <section aria-labelledby="week">
-            <h2 id="week">This week</h2>
+            <div className="section-head">
+              <h2 id="week">This week</h2>
+              <Link to="/plan" className="text-link">Open plan</Link>
+            </div>
             <div className="week-strip" role="tablist" aria-label="Days">
               {plan.map((meals, d) => {
                 const dinner = meals.find((m) => m.slot === 'Dinner')

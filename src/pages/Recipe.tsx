@@ -1,10 +1,12 @@
-import { useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { plan, recipeById } from '../data/mock'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { recipeById } from '../data/mock'
+import type { Week } from '../data/types'
 import { Icon, type IconName } from '../components/Icon'
 import { CoverageChip, FoodArt } from '../components/MealCard'
 import { coverage } from '../lib/coverage'
-import { dateFor, dayName, todayIndex } from '../lib/dates'
+import { dayName, todayIndex } from '../lib/dates'
+import { dateOf } from '../lib/plan'
+import { useStore } from '../state/store'
 import { whyPicked, type ReasonKind } from '../lib/why'
 
 const reasonIcon: Record<ReasonKind, IconName> = {
@@ -14,7 +16,8 @@ const reasonIcon: Record<ReasonKind, IconName> = {
 export function RecipePage() {
   const { id = '' } = useParams()
   const [params] = useSearchParams()
-  const [added, setAdded] = useState(false)
+  const { weeks, list, addToList } = useStore()
+  const navigate = useNavigate()
   const recipe = recipeById(id)
 
   if (!recipe) {
@@ -26,17 +29,21 @@ export function RecipePage() {
     )
   }
 
-  // Which day this meal is planned for: from the link, else the first planned day, else today
-  const planned = plan.findIndex((d) => d.some((m) => m.recipeId === recipe.id))
+  // Which day this meal is planned for: from the link, else the first planned day this week, else today
+  const week: Week = params.get('week') === 'next' ? 'next' : 'this'
+  const planned = weeks[week].findIndex((d) => d.some((m) => m.recipeId === recipe.id))
   const day = params.has('day') ? Number(params.get('day')) : planned >= 0 ? planned : todayIndex()
-  const slot = params.get('slot') ?? plan[day]?.find((m) => m.recipeId === recipe.id)?.slot
+  const slot = params.get('slot') ?? weeks[week][day]?.find((m) => m.recipeId === recipe.id)?.slot
   const cov = coverage(recipe)
   const reasons = whyPicked(recipe, day)
-  const when = day === todayIndex() ? 'Today' : dayName(dateFor(day))
+  const when = week === 'this' && day === todayIndex() ? 'Today' : `${week === 'next' ? 'Next ' : ''}${dayName(dateOf(week, day))}`
+  const added = cov.missing.every((m) => list.includes(m.name))
 
   return (
     <article className="recipe">
-      <Link to="/" className="back"><Icon name="back" />Home</Link>
+      <button className="back" onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/'))}>
+        <Icon name="back" />Back
+      </button>
 
       <header className="recipe__head">
         <h1>{recipe.name}</h1>
@@ -90,7 +97,7 @@ export function RecipePage() {
                     </li>
                   ))}
                 </ul>
-                <button className={`btn ${added ? '' : 'btn--primary'} btn--block`} onClick={() => setAdded(true)} disabled={added}>
+                <button className={`btn ${added ? '' : 'btn--primary'} btn--block`} onClick={() => addToList(cov.missing.map((m) => m.name))} disabled={added}>
                   <Icon name={added ? 'check' : 'plus'} size={16} />
                   {added ? 'Added to your list' : 'Add missing to list'}
                 </button>

@@ -176,6 +176,93 @@ section + section { margin-top: 36px; }
 .ing__qty { font-weight: 600; }
 .ing-group .chip--deal { flex-basis: 100%; width: fit-content; }
 
+/* ---------- Shared bits ---------- */
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.text-link { font-weight: 600; color: var(--accent); }
+.text-link:hover { text-decoration: underline; }
+.btn--small { height: 32px; padding: 0 12px; font-size: 14px; }
+.icon-btn { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--line); cursor: pointer; }
+.icon-btn:hover { background: rgba(23, 21, 15, 0.16); }
+.food-art--tiny { width: 48px; aspect-ratio: 1; border-radius: 12px; flex: none; }
+.food-art--tiny svg, .food-art--small svg { width: 28px; height: 28px; }
+.back { border: 0; background: none; padding: 0; cursor: pointer; font-size: 16px; }
+.chip--button { border: 0; cursor: pointer; height: 32px; padding: 0 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.chip--button:hover { box-shadow: inset 0 0 0 1px var(--ink); }
+
+/* ---------- Plan ---------- */
+.plan__head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; }
+.segmented { display: inline-flex; padding: 4px; border-radius: 999px; background: var(--line); }
+.segmented button {
+  position: relative; border: 0; background: none; height: 36px; padding: 0 18px; border-radius: 999px;
+  font-weight: 600; font-size: 15px; cursor: pointer;
+}
+.segmented button[aria-selected='true'] { background: var(--surface); box-shadow: 0 2px 8px rgba(23, 21, 15, 0.1); }
+.dot { display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--missing); vertical-align: 1px; }
+.banner {
+  display: flex; flex-direction: column; gap: 14px; padding: 20px; margin-bottom: 20px;
+  border-radius: var(--radius); background: var(--butter-soft); font-size: 16px; line-height: 1.45;
+}
+.banner p svg { vertical-align: -3px; }
+.banner--done { flex-direction: row; align-items: center; gap: 10px; background: var(--accent-soft); font-weight: 600; }
+.glance--row { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 32px; }
+
+.days { display: flex; flex-direction: column; }
+.plan-day { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 20px; padding: 20px 0; border-top: 1px solid var(--line); }
+.plan-day__label { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.plan-day__label h2 { margin: 0; font-size: 18px; }
+.plan-day__date { font-size: 14px; font-weight: 500; }
+.plan-day--past .plan-meal { background: transparent; border-style: dashed; }
+.plan-day__meals { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.plan-meal {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px; padding-right: 14px;
+  border-radius: 18px; background: var(--surface); border: 1px solid var(--line);
+}
+.plan-meal--open { grid-column: 1 / -1; border-color: var(--ink); }
+.plan-meal { align-items: flex-start; gap: 14px; }
+.plan-meal__text { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; padding-top: 2px; }
+.plan-meal__name:hover h3 { text-decoration: underline; }
+.plan-meal__swap { height: 26px; padding: 0 10px; font-size: 13px; margin-left: auto; }
+.swap { flex-basis: 100%; display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.swap__option { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 14px; background: var(--bg); }
+.swap__text { display: flex; flex-direction: column; gap: 2px; flex: 1; font-size: 14px; line-height: 1.35; }
+.swap__text strong { font-size: 15px; }
+
+/* ---------- Chat ---------- */
+.tab--chat { border: 0; background: none; }
+.tabs--top .tab--chat { margin-left: 8px; box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+.tabs--top .tab--chat.active, .tabs--top .tab--chat:hover { background: var(--accent); color: #fff; }
+.chat-scrim { position: fixed; inset: 0; z-index: 20; background: rgba(23, 21, 15, 0.18); }
+.chat {
+  position: fixed; z-index: 21; top: 12px; right: 12px; bottom: 12px; width: min(440px, calc(100vw - 24px));
+  display: flex; flex-direction: column; border-radius: 28px; overflow: hidden;
+  background: color-mix(in srgb, var(--bg) 97%, transparent); backdrop-filter: blur(24px) saturate(1.4);
+  border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(23, 21, 15, 0.18);
+  animation: chat-in 0.22s ease-out;
+}
+@keyframes chat-in { from { transform: translateX(24px); opacity: 0; } }
+.chat__head { display: flex; align-items: center; gap: 10px; padding: 16px 16px 16px 20px; border-bottom: 1px solid var(--line); }
+.chat__head h2 { margin: 0; flex: 1; font-size: 17px; }
+.chat__log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 20px; }
+.msg { display: flex; flex-direction: column; gap: 8px; max-width: 88%; }
+.msg--you { align-self: flex-end; align-items: flex-end; }
+.msg__bubble { padding: 12px 16px; border-radius: 20px; font-size: 15px; line-height: 1.45; background: var(--surface); border: 1px solid var(--line); }
+.msg--agent .msg__bubble { border-bottom-left-radius: 6px; }
+.msg--you .msg__bubble { background: var(--ink); color: var(--bg); border-color: var(--ink); border-bottom-right-radius: 6px; }
+.chat-card { display: flex; flex-direction: column; gap: 10px; }
+.chat-card--recipe { padding: 10px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); }
+.chat-card__main { display: flex; align-items: center; gap: 12px; }
+.chat-card__main:hover strong { text-decoration: underline; }
+.chat-card__text { display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 1.35; }
+.chat-card__text strong { font-size: 15px; }
+.chat-card__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat__suggest { display: flex; gap: 8px; overflow-x: auto; padding: 4px 16px 10px; scrollbar-width: none; }
+.chat__compose { display: flex; align-items: flex-end; gap: 8px; margin: 0 12px 12px; padding: 6px 6px 6px 16px; border-radius: 24px; background: var(--surface); border: 1px solid var(--line); }
+.chat__compose:focus-within { border-color: var(--ink); }
+.chat__compose textarea { flex: 1; border: 0; outline: 0; resize: none; background: none; font: inherit; font-size: 16px; line-height: 1.4; padding: 8px 0; color: var(--ink); max-height: 120px; }
+.chat__compose textarea::placeholder { color: var(--accent); }
+.send { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--ink); color: var(--bg); cursor: pointer; }
+.send:disabled { background: var(--line); color: var(--ink); cursor: default; }
+
 /* ---------- Tablet ---------- */
 @media (max-width: 1024px) {
   .home__grid, .recipe__grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
@@ -183,6 +270,9 @@ section + section { margin-top: 36px; }
   .home__side section + section { margin-top: 0; }
   .home__side section:first-child { grid-column: 1 / -1; margin-bottom: 36px; }
   .recipe__side { position: static; order: -1; }
+  .glance--row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-day { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .plan-day__label { flex-direction: row; align-items: center; gap: 10px; }
 }
 
 /* ---------- Phone ---------- */
@@ -207,4 +297,11 @@ section + section { margin-top: 36px; }
   .week-strip { display: flex; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px; }
   .day { flex: 0 0 112px; }
   .food-art--hero { aspect-ratio: 16 / 9; }
+  .plan-day__meals { grid-template-columns: minmax(0, 1fr); }
+  .chat { inset: 0; width: auto; border-radius: 0; border: 0; animation-name: chat-up; }
+  @keyframes chat-up { from { transform: translateY(24px); opacity: 0; } }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }

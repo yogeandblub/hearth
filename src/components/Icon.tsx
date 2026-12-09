@@ -14,6 +14,10 @@ const paths = {
   kitchen: <><rect x="5" y="3.5" width="14" height="17" rx="2.5" /><path d="M5 10h14M8.5 6.5v1.5M8.5 13v2.5" /></>,
   plate: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4.5" /></>,
   spark: <path d="M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9L12 18.5l-1.9-5.6L4.5 11l5.6-1.9L12 3.5z" />,
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  send: <><path d="M12 19V5" /><path d="M6 11l6-6 6 6" /></>,
+  chat: <path d="M5 18.5V7.5a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8.5L5 18.5z" />,
+  swap: <><path d="M7 4L4 7l3 3" /><path d="M4 7h12a4 4 0 0 1 4 4" /><path d="M17 20l3-3-3-3" /><path d="M20 17H8a4 4 0 0 1-4-4" /></>,
 }
 
 export type IconName = keyof typeof paths
