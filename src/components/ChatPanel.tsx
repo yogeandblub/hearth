@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { recipeById } from '../data/mock'
-import { respond, suggestions } from '../lib/agent'
+import { learn, respond, suggestions } from '../lib/agent'
+import { askAgent } from '../lib/llm'
 import { useStore, type Card, type Message } from '../state/store'
 import { Icon } from './Icon'
 import { CoverageChip, FoodArt } from './MealCard'
@@ -18,6 +19,14 @@ function ActionCard({ card, message, index }: { card: Card; message: Message; in
           onClick={() => { s.approveNext(); finish() }}>
           <Icon name="check" size={16} />{done || s.nextApproved ? 'Next week approved' : 'Approve next week'}
         </button>
+      </div>
+    )
+  }
+  if (card.type === 'learned') {
+    return (
+      <div className="chat-card chat-card--learned">
+        <span className="chat-card__label"><Icon name="spark" size={14} />Saved to your household</span>
+        <ul>{card.facts.map((f) => <li key={f}>{f}</li>)}</ul>
       </div>
     )
   }
@@ -58,6 +67,7 @@ function ActionCard({ card, message, index }: { card: Card; message: Message; in
 export function ChatPanel() {
   const s = useStore()
   const [text, setText] = useState('')
+  const [thinking, setThinking] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
 
@@ -71,14 +81,28 @@ export function ChatPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.chatOpen, s.chatDraft])
 
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [s.messages.length, s.chatOpen])
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [s.messages.length, s.chatOpen, thinking])
 
-  const send = (value: string) => {
+  const send = async (value: string) => {
     const q = value.trim()
-    if (!q) return
-    s.pushMessage({ id: crypto.randomUUID(), from: 'you', text: q })
-    s.pushMessage(respond(q, { weeks: s.weeks, nextApproved: s.nextApproved }))
+    if (!q || !s.household || thinking) return
+    const mine: Message = { id: crypto.randomUUID(), from: 'you', text: q }
+    s.pushMessage(mine)
     setText('')
+    setThinking(true)
+    try {
+      // The model, when the server is there (local dev with a key in .env.local)
+      const { message, patch } = await askAgent([...s.messages, mine], s.weeks, s.nextApproved, s.household)
+      if (patch) s.updateProfile(patch)
+      s.pushMessage(message)
+    } catch {
+      // Static site or no key: the rule-based agent, which still learns simple preferences
+      const learned = learn(q, s.household.profile)
+      if (learned) s.updateProfile(learned.patch)
+      s.pushMessage(learned?.message ?? respond(q, { weeks: s.weeks, nextApproved: s.nextApproved, household: s.household }))
+    } finally {
+      setThinking(false)
+    }
   }
 
   if (!s.chatOpen) return null
@@ -99,6 +123,7 @@ export function ChatPanel() {
               {m.cards?.map((c, i) => <ActionCard key={i} card={c} message={m} index={i} />)}
             </div>
           ))}
+          {thinking && <div className="msg msg--agent"><p className="msg__bubble msg__bubble--thinking" aria-label="Agent is thinking"><span /><span /><span /></p></div>}
           <div ref={end} />
         </div>
 

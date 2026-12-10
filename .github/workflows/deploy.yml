@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Deploy to Cloudflare
 
 on:
   push:
@@ -11,11 +11,11 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: deploy
   cancel-in-progress: true
 
 jobs:
-  build:
+  cloudflare:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,19 +24,35 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build
-      # Single-page app: serve the app for any path, so /recipe/... works on refresh
-      - run: cp dist/index.html dist/404.html
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
+      - run: npx tsc -b
+      # Builds the site and uploads it with worker/index.ts. The OpenAI key is already stored on
+      # Cloudflare as a Worker secret and carries over to each new version.
+      - run: npx cf deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
 
-  deploy:
-    needs: build
+  # The old GitHub Pages address now forwards to the Cloudflare site, keeping the page path
+  pages-forward:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Write forwarding page
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          mkdir out
+          cat > out/index.html <<HTML
+          <!doctype html><meta charset="utf-8"><title>Agent Grandma has moved</title>
+          <script>location.replace("$SITE_URL" + location.pathname.replace(/^\/agent-grandma/, "") + location.search + location.hash)</script>
+          <p>Agent Grandma has moved to <a href="$SITE_URL">$SITE_URL</a>.</p>
+          HTML
+          cp out/index.html out/404.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
       - id: deployment
         uses: actions/deploy-pages@v4

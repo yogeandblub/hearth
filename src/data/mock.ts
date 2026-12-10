@@ -1,14 +1,22 @@
 // Mock data shaped like what the agent will produce. Swap for real data later.
-import type { Approval, Deal, PantryItem, PlannedMeal, Profile, Recipe } from './types'
+import type { Deal, PantryItem, PlannedMeal, Profile, Recipe } from './types'
 
-export const profile: Profile = {
-  household: 'Two adults',
+// Sample household, used by "Skip with a sample household" on onboarding
+export const sampleProfile: Profile = {
+  people: 2,
+  meals: ['Breakfast', 'Lunch', 'Dinner'],
   likes: ['lemon', 'mediterranean', 'quick', 'vegetarian'],
-  dislikes: ['mushrooms'],
+  avoid: ['mushrooms'],
   busyDays: [1, 3], // Tuesday, Thursday
+  busyMinutes: 30,
   ratings: { 'lemony-pasta': 5, 'black-bean-tacos': 4, 'tomato-soup': 3 },
   budget: 90,
+  notes: ['Weeknights are rushed; weekends have time to cook'],
 }
+
+// Choices offered during onboarding. Keys match recipe tags or ingredient keys.
+export const tasteOptions = ['lemon', 'mediterranean', 'vegetarian', 'quick', 'mexican', 'japanese', 'indian', 'pasta', 'soup', 'eggs', 'chicken', 'salmon', 'rice', 'comfort', 'one-pot', 'sheet-pan']
+export const avoidOptions = ['mushrooms', 'chicken', 'salmon', 'eggs', 'feta', 'cheddar', 'parmesan', 'chickpeas', 'black-beans', 'spinach', 'pasta', 'rice']
 
 export const pantry: Record<string, PantryItem> = {
   chicken: { name: 'Chicken thighs', expiresInDays: 2 },
@@ -155,11 +163,6 @@ export const nextPlan: PlannedMeal[][] = [
   [{ slot: 'Lunch', recipeId: 'hummus-wraps' }, { slot: 'Dinner', recipeId: 'miso-salmon' }],
   [{ slot: 'Breakfast', recipeId: 'lemon-shakshuka' }, { slot: 'Dinner', recipeId: 'black-bean-tacos' }],
   [{ slot: 'Breakfast', recipeId: 'yogurt-bowl' }, { slot: 'Dinner', recipeId: 'lemon-chicken' }],
-]
-
-export const approvals: Approval[] = [
-  { id: 'salmon-deal', text: 'Salmon is $4 off at Market Basket this week. Keep the miso salmon on Thursday and clip the coupon?', action: 'Clip and keep' },
-  { id: 'spinach-move', text: 'The spinach runs out after tomorrow. Move the spinach frittata up to tomorrow morning?', action: 'Move it', effect: { dayOffset: 1, slot: 'Breakfast', recipeId: 'spinach-frittata' } },
 ]
 
 export const week = { spent: 64, saved: 11.5 }

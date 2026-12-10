@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Cloudflare build output and secrets
+.cloudflare
+.secrets*
+.dev.vars*

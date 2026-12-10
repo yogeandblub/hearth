@@ -1,16 +1,18 @@
 // Rule-based stand-in for the agent. It understands a handful of requests and answers with
 // action cards built from the same planning logic the app uses. A real model can replace
 // respond() later without changing the chat UI.
-import { pantry, recipeById, recipes } from '../data/mock'
-import type { PlannedMeal, Slot, Week } from '../data/types'
+import { avoidOptions, pantry, recipeById, recipes, tasteOptions } from '../data/mock'
+import type { Household, PlannedMeal, Profile, Slot, Week } from '../data/types'
 import type { Card, Message } from '../state/store'
 import { coverage } from './coverage'
 import { todayIndex } from './dates'
 import { alternatives, isEditable, money, weekGroceries } from './plan'
+import { avoided } from './why'
 
 interface Context {
   weeks: Record<Week, PlannedMeal[][]>
   nextApproved: boolean
+  household: Household
 }
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
@@ -35,6 +37,33 @@ const when = (week: Week, day: number) =>
   week === 'this' && day === todayIndex() ? 'today' : `${week === 'next' ? 'next ' : 'on '}${DAY_LABEL[day]}`
 const and = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
 
+/**
+ * Picks up simple facts about the household when the model isn't available:
+ * "I love lemon and pasta", "no mushrooms", "allergic to eggs", "20 minutes on weeknights", "budget is $80".
+ */
+export function learn(input: string, p: Profile): { message: Message; patch: Partial<Profile> } | null {
+  const t = input.toLowerCase()
+  const word = (k: string) => new RegExp(`\\b${k.replace(/-/g, '[ -]')}s?\\b`).test(t)
+  const negative = /\b(no|don'?t|do not|hate|avoid|allergic|can'?t|never|not a fan)\b/.test(t)
+  const positive = /\b(love|like|enjoy|fan of|favou?rite|into)\b/.test(t)
+  const likes = positive && !negative ? tasteOptions.filter(word) : []
+  const avoid = negative ? avoidOptions.filter(word) : []
+  const minutes = t.match(/(\d{2})\s*min/)?.[1]
+  const budget = t.match(/\$\s?(\d{2,3})|(\d{2,3})\s*(?:dollars|bucks)/)
+  const patch: Partial<Profile> = {}
+  const facts: string[] = []
+  if (likes.length) { patch.likes = [...new Set([...p.likes, ...likes])]; facts.push(...likes.map((x) => `Likes ${x.replace(/-/g, ' ')}`)) }
+  if (avoid.length) { patch.avoid = [...new Set([...p.avoid, ...avoid])]; facts.push(...avoid.map((x) => `Avoids ${x.replace(/-/g, ' ')}`)) }
+  if (minutes && /busy|weeknight|week night|night|time|cook/.test(t)) { patch.busyMinutes = Number(minutes); facts.push(`Busy nights: ${minutes} minutes at most`) }
+  if (budget && /budget|spend|week/.test(t)) { patch.budget = Number(budget[1] ?? budget[2]); facts.push(`Budget $${patch.budget} a week`) }
+  if (!facts.length) return null
+  const next = !p.likes.length && !patch.likes ? 'What do you love to eat?'
+    : !p.avoid.length && !patch.avoid ? 'Anything you avoid or are allergic to?'
+      : !patch.busyMinutes && p.busyMinutes === 30 ? 'How many minutes can you cook on a busy weeknight?'
+        : 'I\'ve redrafted next week with that in mind.'
+  return { message: say(`Got it. ${next}`, [{ type: 'learned', facts }]), patch }
+}
+
 export function respond(input: string, ctx: Context): Message {
   const t = input.toLowerCase()
   const today = todayIndex()
@@ -53,7 +82,7 @@ export function respond(input: string, ctx: Context): Message {
     if (!isEditable(at.week, at.day)) return say(`${DAY_LABEL[at.day]} has already happened, so there's nothing to swap.`)
     const meals = ctx.weeks[at.week][at.day]
     const current = meals.find((m) => m.slot === slot)
-    const alts = alternatives(at.day, slot, meals)
+    const alts = alternatives(at.week, at.day, slot, meals, ctx.household)
     return say(
       `${current ? `Instead of ${recipeById(current.recipeId)!.name.toLowerCase()}` : `For ${slot.toLowerCase()}`} ${when(at.week, at.day)}, here are my best options:`,
       alts.map((a) => ({ type: 'swap', recipeId: a.recipe.id, week: at.week, day: at.day, slot, note: a.reasons[0]?.text })),
@@ -74,7 +103,7 @@ export function respond(input: string, ctx: Context): Message {
     const keys = mentioned ? [mentioned[0]]
       : Object.entries(pantry).filter(([, p]) => (p.expiresInDays ?? 99) <= 3).map(([k]) => k)
     const matches = recipes
-      .filter((r) => r.ingredients.some((i) => keys.includes(i.key)))
+      .filter((r) => !avoided(r, ctx.household) && r.ingredients.some((i) => keys.includes(i.key)))
       .sort((a, b) => coverage(a).missing.length - coverage(b).missing.length)
       .slice(0, 3)
     const what = mentioned ? mentioned[1].name.toLowerCase() : and(keys.map((k) => pantry[k].name.toLowerCase()))
@@ -85,7 +114,7 @@ export function respond(input: string, ctx: Context): Message {
 
   // Something quick
   if (/quick|fast|busy|tired|easy|lazy/.test(t)) {
-    const quick = recipes.filter((r) => r.minutes <= 20 && !r.tags.includes('breakfast'))
+    const quick = recipes.filter((r) => r.minutes <= 20 && !r.tags.includes('breakfast') && !avoided(r, ctx.household))
       .sort((a, b) => coverage(a).missing.length - coverage(b).missing.length || a.minutes - b.minutes).slice(0, 3)
     return say('Here are the quickest meals you can make with what you have:',
       quick.map((r) => ({ type: 'recipe', recipeId: r.id, week: 'this', day: today, note: `${r.minutes} minutes` })))
@@ -115,6 +144,9 @@ export function respond(input: string, ctx: Context): Message {
 }
 
 export const suggestions = [
+  'I love lemon and pasta',
+  'No mushrooms, please',
+  '20 minutes on weeknights',
   "What's for dinner tonight?",
   'Swap Thursday dinner',
   'Use up the spinach',

@@ -1,8 +1,13 @@
 // Explains why the agent picked a recipe. Every reason is computed from data,
 // so the same logic keeps working when the real agent replaces the mock data.
-import { pantry, profile, recipeById } from '../data/mock'
-import type { Recipe } from '../data/types'
+import { pantry, recipeById } from '../data/mock'
+import type { Household, Recipe, Week } from '../data/types'
 import { coverage } from './coverage'
+import { isAre } from './text'
+
+/** Recipes the household said never to plan, by tag or ingredient */
+export const avoided = (r: Recipe, h: Household) =>
+  r.tags.some((t) => h.profile.avoid.includes(t)) || r.ingredients.some((i) => h.profile.avoid.includes(i.key))
 
 export type ReasonKind = 'expiring' | 'busy' | 'taste' | 'similar' | 'deal' | 'pantry'
 export interface Reason {
@@ -27,7 +32,8 @@ export function similarity(a: Recipe, b: Recipe): number {
 const SIMILAR_ENOUGH = 0.5
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
-export function whyPicked(recipe: Recipe, dayIndex: number): Reason[] {
+export function whyPicked(recipe: Recipe, week: Week, dayIndex: number, h: Household): Reason[] {
+  const { profile } = h
   const reasons: Reason[] = []
   const cov = coverage(recipe)
 
@@ -41,7 +47,7 @@ export function whyPicked(recipe: Recipe, dayIndex: number): Reason[] {
   }
 
   // Fits a busy night
-  if (profile.busyDays.includes(dayIndex) && recipe.minutes <= 30) {
+  if (h.busy[week].includes(dayIndex) && recipe.minutes <= profile.busyMinutes) {
     reasons.push({ kind: 'busy', text: `${DAY_NAMES[dayIndex]} is a busy night, and this takes ${recipe.minutes} minutes.` })
   }
 
@@ -54,7 +60,7 @@ export function whyPicked(recipe: Recipe, dayIndex: number): Reason[] {
   if (loved) {
     reasons.push({ kind: 'similar', text: `Similar to ${loved.r.name.toLowerCase()}, which you rated ${loved.stars} out of 5.` })
   } else if (profile.ratings[recipe.id] >= 4) {
-    reasons.push({ kind: 'similar', text: `You rated this ${profile.ratings[recipe.id]} out of 5 last time.` })
+    reasons.push({ kind: 'similar', text: `You rated this ${profile.ratings[recipe.id]} out of 5.` })
   }
 
   // Matches stated tastes
@@ -69,7 +75,7 @@ export function whyPicked(recipe: Recipe, dayIndex: number): Reason[] {
   }
   const onSale = cov.missing.find((m) => m.deal)
   if (onSale?.deal) {
-    reasons.push({ kind: 'deal', text: `${onSale.name} is ${onSale.deal.save} at ${onSale.deal.store}.` })
+    reasons.push({ kind: 'deal', text: `${isAre(onSale.name)} ${onSale.deal.save} at ${onSale.deal.store}.` })
   }
 
   return reasons
