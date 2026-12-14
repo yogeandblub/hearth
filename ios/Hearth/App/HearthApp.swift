@@ -24,30 +24,35 @@ struct HearthApp: App {
     }
 }
 
-/// Four tabs with Grandma floating above them, bottom right, on every tab. First launch starts with onboarding.
+/// Four tabs, and Grandma as an action in the tab bar: on iOS 26 she sits in her own circle at the
+/// trailing end (the search-role slot). Tapping her opens chat over whatever tab you were on.
+/// First launch starts with onboarding.
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @State private var tab = DebugLaunch.value("tab") ?? "today"
+    @State private var kitOpen = DebugLaunch.value("tab") == "kit"
+
+    /// Picking Grandma doesn't switch tabs: it opens chat and leaves the current tab selected
+    private var selection: Binding<String> {
+        Binding(get: { tab }, set: { new in
+            if new == "grandma" { store.openChat() } else { tab = new }
+        })
+    }
 
     var body: some View {
         @Bindable var store = store
-        TabView(selection: $tab) {
+        TabView(selection: selection) {
             Tab("Today", systemImage: "sun.max.fill", value: "today") { TodayScreen() }
             Tab("Plan", systemImage: "calendar", value: "plan") { PlanScreen() }
             Tab("List", systemImage: "checklist", value: "list") { ListScreen() }
             Tab("Pantry", systemImage: "refrigerator.fill", value: "pantry") { PantryScreen() }
-            #if DEBUG
-            Tab("Kit", systemImage: "square.grid.2x2.fill", value: "kit") { KitScreen() }
-            #endif
-        }
-        .tint(.hearthAction)
-        .overlay(alignment: .bottomTrailing) {
-            if store.profile != nil {
-                GrandmaButton { store.openChat() }
-                    .padding(.trailing, Metrics.gutter)
-                    .padding(.bottom, 72) // clear of the tab bar
+            Tab(value: "grandma", role: .search) {
+                Color.hearthBackground // never shown: selecting this tab opens the chat sheet instead
+            } label: {
+                Label { Text("Grandma") } icon: { Image(uiImage: GrandmaIcon.image) }
             }
         }
+        .tint(.hearthAction)
         .sheet(isPresented: $store.chatOpen) { ChatScreen().presentationDetents([.medium, .large]) }
         .fullScreenCover(isPresented: .constant(store.profile == nil)) {
             OnboardingScreen(onFinish: {
@@ -56,11 +61,26 @@ struct RootView: View {
             })
             .environment(store)
         }
+        #if DEBUG
+        // The component gallery for design review, off the tab bar: launch with `-tab kit`
+        .fullScreenCover(isPresented: $kitOpen) { KitScreen().environment(store) }
+        #endif
         .onAppear {
             if DebugLaunch.value("tab") == "chat" { store.openChat() }
             if DebugLaunch.flag("sample"), store.profile == nil { store.finishOnboarding(Catalog.sampleProfile) }
         }
     }
+}
+
+/// Grandma drawn in full colour for the tab bar. Tab bars tint template images, so she is rendered
+/// once to a bitmap and marked "always original" to keep her magenta face and indigo hat.
+@MainActor
+enum GrandmaIcon {
+    static let image: UIImage = {
+        let r = ImageRenderer(content: GrandmaView(isIdle: false).frame(width: 28, height: 30))
+        r.scale = 3
+        return (r.uiImage ?? UIImage()).withRenderingMode(.alwaysOriginal)
+    }()
 }
 
 /// Debug-only launch switches for simulator screenshots, e.g. `-tab plan`, `-sample YES`, `-kitchen YES`

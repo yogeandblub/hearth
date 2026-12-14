@@ -2,7 +2,7 @@
 
 Agentic kitchen app (responsive web first, phone layout via CSS). The agent plans meals daily and weekly, writes recipes and grocery lists, collects coupons; the user approves anything that spends money or changes the week.
 
-- Concept, flows and screens (Figma): https://www.figma.com/design/s4SQwqApXLH2csYyEfSJtm. The page "Redesign: grid" holds captures of the current build.
+- Concept, flows and screens (Figma): https://www.figma.com/design/s4SQwqApXLH2csYyEfSJtm. The page "Redesign: grid" holds captures of the website; "iOS kit" holds the iPhone app's design kit.
 - Stack: React + Vite + TypeScript, react-router. Hosted on Cloudflare as one Worker (`cloudflare.config.ts`): the Vite build is served as static assets with single-page fallback, and only `/api/*` runs `worker/index.ts`.
 - Live: https://hearth.cdantonio-portfolio.workers.dev. Pushing to main deploys via `.github/workflows/deploy.yml` (needs repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, variable `SITE_URL`). Manual deploy: `npx cf deploy`. The old GitHub Pages address only forwards to the live site, and `legacy-redirect/` (deployed by hand) keeps the old agent-grandma address redirecting here. Mock data in `src/data/mock.ts` (recipes, pantry, deals) stands in for real sources.
 - Pages: Welcome (onboarding, outside the shell) → Home, Plan, List, Kitchen, Recipe. Chat opens over any page from its tab; `#chat` or `?chat` on a URL opens it.
@@ -21,10 +21,11 @@ Agentic kitchen app (responsive web first, phone layout via CSS). The agent plan
   - `Model/`: types and the sample catalogue (recipes, deals, prices, pantry), ported from `src/data/`
   - `Logic/`: dates, `Planner` (coverage, why-picked reasons, alternatives, week drafting, groceries), suggestions and the grocery list, `AppStore` (one `@Observable` store saved as JSON in Application Support), `GrandmaAgent` (the Worker's `/api/chat`) and `GrandmaRules` (offline fallback)
   - `Screens/`: Onboarding, Today, Plan, List, Pantry, Recipe, Chat, Household ("Your kitchen")
-- Placement: Today = tonight's meal, Grandma's "needs your OK", the day's meals, budget, use soon. Plan = both weeks, swap/add from ranked alternatives, approve next week. List = grocery sections, coupons, own items, share. Pantry = soonest to spoil first, add with expiry, swipe for used up or "cook with it". Recipe = why picked, missing vs at home, add missing to list, steps, own photo. Grandma floats bottom right and opens chat with action cards. Google Calendar is not in the app yet.
+- Placement: Today = tonight's meal, Grandma's "needs your OK", the day's meals, budget, use soon. Plan = both weeks, swap/add from ranked alternatives, approve next week. List = grocery sections, coupons, own items, share. Pantry = soonest to spoil first, add with expiry, swipe for used up or "cook with it". Recipe = why picked, missing vs at home, add missing to list, steps, own photo. Grandma is an action in the tab bar, in her own circle at the trailing end (the iOS 26 search-role tab, drawn in full colour). Selecting her opens chat over the current tab without switching tabs. Google Calendar is not in the app yet.
 - `Planner.similarity` scores two recipes 0–1 from shared tags (60%) and ingredients (40%), ignoring near-universal tags ("quick", "vegetarian") and staples (garlic, oil, onion). 0.5 and up counts as "similar to a recipe you rated highly". The website's `similarity()` in `src/lib/why.ts` is still a stub.
-- The Kit tab (design gallery) is compiled into debug builds only.
-- Debug launch arguments for simulator screenshots: `-tab today|plan|list|pantry|kit|chat`, `-sample YES` (skip onboarding with the sample household), `-kitchen YES`, `-recipe <id>`, `-ask "<message>"` (sends a chat message), `-kit "<Section>"`, `-burst YES`.
+- The Kit screen (design gallery) is compiled into debug builds only and is not in the tab bar; open it with `-tab kit`.
+- The kit is mirrored in Figma on the "iOS kit" page: variables (`Hearth iOS / Color` with Light and Dark modes, Primitives, Metrics, each with its SwiftUI name as iOS code syntax), text and shadow styles, and components. Icons there are vector stand-ins named after their SF Symbols, and IBM Plex Mono stands in for SF Mono. Keep both in step when the kit changes.
+- Debug launch arguments for simulator screenshots: `-tab today|plan|list|pantry|chat|kit` (kit opens the gallery), `-sample YES` (skip onboarding with the sample household), `-kitchen YES`, `-recipe <id>`, `-ask "<message>"` (sends a chat message), `-kit "<Section>"`, `-burst YES`.
 
 ## How personalisation works
 - Onboarding is deliberately short: who you cook for, which meals, which nights are busy. Everything else is learned in chat.

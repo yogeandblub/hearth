@@ -11,6 +11,7 @@ enum KitSamples {
 
 struct KitScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @State private var day = 2
     @State private var lemons = false
     @State private var basil = true
@@ -117,6 +118,7 @@ struct KitScreen: View {
             }
             .background(Color.hearthBackground)
             .navigationTitle("Kit")
+            .toolbar { Button("Done") { dismiss() }.tint(Color.hearthInk) }
         }
     }
 

@@ -23,8 +23,8 @@ Hearth is moving to a native iPhone app in SwiftUI, in `ios/`. The website stays
 - Open `ios/Hearth.xcodeproj` in Xcode 26 and run on an iPhone simulator. It targets iOS 18 and up, iPhone only.
 - `ios/Hearth/DesignSystem/` holds the colours (built from Grandma's indigo and magenta), type (SF Pro and SF Mono) and soft surfaces. `Components/` holds the kit: buttons, chips, cards, recipe photos, sticker bursts, the week strip, grocery rows, chat bubbles and Grandma's floating button. `Grandma/` draws her natively from the same artwork as the web version.
 - The app centres on meal planning with Grandma and a digital pantry that tracks what's at home and what to use soon. The web app's planning logic is ported to Swift in `Model/` and `Logic/`, and the app saves its state on the phone.
-- First launch asks three questions (or uses a sample household). Tabs: Today, Plan (this week and next, swap or add meals, approve next week), List (groceries, coupons, your own items) and Pantry (soonest to spoil first, add items, used up). Recipes show why Grandma picked them, what's missing, the steps, and take your own photo. Grandma floats bottom right; her chat uses the live Worker's `/api/chat` and falls back to built-in rules offline. The OpenAI key never goes in the app.
-- Debug builds add a Kit tab that shows every component for design review.
+- First launch asks three questions (or uses a sample household). Tabs: Today, Plan (this week and next, swap or add meals, approve next week), List (groceries, coupons, your own items) and Pantry (soonest to spoil first, add items, used up). Recipes show why Grandma picked them, what's missing, the steps, and take your own photo. Grandma sits at the end of the tab bar; tapping her opens chat. Her chat uses the live Worker's `/api/chat` and falls back to built-in rules offline. The OpenAI key never goes in the app.
+- Debug builds include a Kit screen with every component for design review (launch with `-tab kit`). The same kit is on the "iOS kit" page of the Figma file, with colour variables in light and dark.
 
 ## Run it locally
 
