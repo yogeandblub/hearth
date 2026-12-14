@@ -17,7 +17,9 @@ export default defineConfig({
       ASSETS: bindings.assets(),
       // Value uploaded at deploy and kept by Cloudflare; never in this repo. Locally it comes from .env.local
       OPENAI_API_KEY: bindings.secret(),
-      OPENAI_MODEL: bindings.text('gpt-5-mini'),
+      OPENAI_MODEL: bindings.text('gpt-6.2-sol'),
+      // How hard the model thinks before replying: low keeps the chat quick. Options: low, medium, high, xhigh
+      OPENAI_REASONING_EFFORT: bindings.text('low'),
     },
   },
 })

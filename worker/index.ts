@@ -4,7 +4,7 @@
  * conversation to OpenAI with a key the browser never sees. Locally, `npm run dev` runs this same
  * Worker inside Vite and reads OPENAI_API_KEY from .env.local.
  */
-interface Env { OPENAI_API_KEY: string; OPENAI_MODEL: string; ASSETS: Fetcher }
+interface Env { OPENAI_API_KEY: string; OPENAI_MODEL: string; OPENAI_REASONING_EFFORT: string; ASSETS: Fetcher }
 
 // Guard rails so a public URL can't run up the OpenAI bill
 const MAX_MESSAGES = 40
@@ -44,18 +44,56 @@ export default {
     try { parsed = JSON.parse(raw) } catch { return reply(400, { error: 'Bad JSON' }) }
     if (!Array.isArray(parsed.messages) || parsed.messages.length === 0) return reply(400, { error: 'messages required' })
 
-    const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
+    const { instructions, input } = toResponsesInput(parsed.messages.slice(-MAX_MESSAGES) as ChatMessage[])
+    const upstream = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: env.OPENAI_MODEL,
-        messages: parsed.messages.slice(-MAX_MESSAGES),
-        tools: parsed.tools,
-        max_completion_tokens: MAX_OUTPUT_TOKENS,
+        instructions,
+        input,
+        tools: (parsed.tools as ChatTool[] | undefined)?.map(toResponsesTool),
+        reasoning: { effort: env.OPENAI_REASONING_EFFORT },
+        max_output_tokens: MAX_OUTPUT_TOKENS,
+        // Don't keep conversations on OpenAI's side; each request carries the full history anyway
+        store: false,
       }),
     })
-    const data = await upstream.json() as { choices?: { message: unknown }[]; error?: { message?: string } }
-    if (!upstream.ok || !data.choices?.[0]) return reply(upstream.status === 200 ? 502 : upstream.status, { error: data.error?.message ?? 'OpenAI request failed' })
-    return reply(200, data.choices[0].message)
+    const data = await upstream.json() as { output?: OutputItem[]; error?: { message?: string } }
+    if (!upstream.ok || !data.output) return reply(upstream.status === 200 ? 502 : upstream.status, { error: data.error?.message ?? 'OpenAI request failed' })
+    return reply(200, toChatMessage(data.output))
   },
+}
+
+/*
+ * The browser (src/lib/llm.ts) speaks the Chat Completions shape: { messages, tools } in,
+ * { content, tool_calls } out. Current OpenAI models only take function tools through the Responses
+ * API, so this Worker translates both ways and the client never has to know.
+ */
+interface ChatToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
+interface ChatMessage { role: 'system' | 'user' | 'assistant' | 'tool'; content: string | null; tool_calls?: ChatToolCall[]; tool_call_id?: string }
+interface ChatTool { type: 'function'; function: { name: string; description?: string; parameters?: object } }
+type OutputItem =
+  | { type: 'message'; content: { type: string; text?: string }[] }
+  | { type: 'function_call'; call_id: string; name: string; arguments: string }
+  | { type: string }
+
+function toResponsesInput(messages: ChatMessage[]) {
+  const instructions = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n') || undefined
+  const input = messages.filter(m => m.role !== 'system').flatMap((m): object[] => {
+    if (m.role === 'tool') return [{ type: 'function_call_output', call_id: m.tool_call_id, output: m.content ?? '' }]
+    const calls = (m.tool_calls ?? []).map(c => ({ type: 'function_call', call_id: c.id, name: c.function.name, arguments: c.function.arguments }))
+    return [...(m.content ? [{ role: m.role, content: m.content }] : []), ...calls]
+  })
+  return { instructions, input }
+}
+
+// strict: false because the app's schemas leave most fields optional, which strict mode doesn't allow
+const toResponsesTool = (t: ChatTool) => ({ type: 'function', name: t.function.name, description: t.function.description, parameters: t.function.parameters, strict: false })
+
+function toChatMessage(output: OutputItem[]) {
+  const text = output.flatMap(o => o.type === 'message' && 'content' in o ? o.content.filter(c => c.type === 'output_text').map(c => c.text ?? '') : []).join('')
+  const tool_calls: ChatToolCall[] = output.flatMap(o => o.type === 'function_call' && 'call_id' in o
+    ? [{ id: o.call_id, type: 'function' as const, function: { name: o.name, arguments: o.arguments } }] : [])
+  return { content: text || null, ...(tool_calls.length ? { tool_calls } : {}) }
 }

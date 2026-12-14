@@ -19,7 +19,7 @@ Agentic kitchen app (responsive web first, phone layout via CSS). The agent plan
 
 ## Chat agent
 - `src/lib/llm.ts` `askAgent()` calls OpenAI through `/api/chat`, with tools (`update_profile`, `suggest_recipes`, `propose_swap`, `propose_list_add`, `propose_approve_next_week`). Replies become action cards that change real state.
-- `/api/chat` is handled by `worker/index.ts`. Locally, `npm run dev` runs that Worker inside Vite (Cloudflare Vite plugin) and reads `OPENAI_API_KEY` from `.env.local`, which git ignores. Live, the key is a Cloudflare Worker secret. The Worker refuses posts from other sites, caps message count and output tokens, and throttles per IP.
+- `/api/chat` is handled by `worker/index.ts`, which calls the OpenAI Responses API (current models refuse function tools on Chat Completions) and translates both ways, so `llm.ts` keeps the Chat Completions shape (`messages`/`tools` in, `content`/`tool_calls` out). Model and reasoning effort are text bindings in `cloudflare.config.ts` (`gpt-6.2-sol`, `low`). Locally, `npm run dev` runs that Worker inside Vite (Cloudflare Vite plugin) and reads `OPENAI_API_KEY` from `.env.local`, which git ignores. Live, the key is a Cloudflare Worker secret. The Worker refuses posts from other sites, caps message count and output tokens, and throttles per IP.
 - Never put the key in client code, a `VITE_` variable, a commit or a build. If no endpoint answers, chat falls back to the rule-based `learn()` / `respond()` in `src/lib/agent.ts`.
 
 ## Google Calendar
