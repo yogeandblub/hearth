@@ -8,6 +8,24 @@ Agentic kitchen app (responsive web first, phone layout via CSS). The agent plan
 - Pages: Welcome (onboarding, outside the shell) → Home, Plan, List, Kitchen, Recipe. Chat opens over any page from its tab; `#chat` or `?chat` on a URL opens it.
 - Visual language: square 1px black grid, condensed bold uppercase display type, instant invert on hover. Motion notes from the reference site are in `docs/reference-onlybags-motion.md`.
 
+## iPhone app (`ios/`, in progress)
+- Native SwiftUI, iPhone only, iOS 18+. The website is being retired, but its Worker stays because it serves `/api/chat`. Planning logic in `src/lib/` gets ported to Swift; never put the OpenAI key in the app.
+- Product focus: meal planning with Grandma, plus the digital pantry and spoilage tracking (what's at home, what to use soon). The older Handy Pantry ideas (drag-and-drop recipes, camera cut-outs) are retired.
+- `ios/Hearth.xcodeproj` uses a folder-synced group: new Swift files under `ios/Hearth/` join the target without editing the project file.
+- Colour (`DesignSystem/Palette.swift`): indigo is the ink and the action colour, never black or gray; magenta is Grandma alone, and her pale tint `blush` marks what she says; cool `mist` page.
+- Type (`DesignSystem/Type.swift`): SF Pro, bold for headings, no rounded or bubbly display type. SF Mono (`hearthData`, `hearthNumber`) for data: minutes, prices, days left, chip labels. All Dynamic Type.
+- Surfaces (`DesignSystem/Surface.swift`): white objects on the mist page with a soft two-layer indigo-tinted shadow (`softShadow`); the most important cards use `insetCard()` (hairline inner border). No hard offset shadows.
+- Motion: springs, and bursts (`Components/Burst.swift`). Tapping the household avatar in Your kitchen bursts out Grandma's stickers from behind it. Stickers may tilt; reference designs are tactile and collectible. Respect Reduce Motion (fade instead of fly). (The ingredient burst over recipe photos was tried and removed.)
+- Photos: `Components/RecipePhoto.swift` shows the user's own photo (picked on the recipe page, saved as a JPEG in Application Support), a web photo (with loading and failure fallback), or the recipe's own colour and a symbol when there is none.
+- Structure:
+  - `Model/`: types and the sample catalogue (recipes, deals, prices, pantry), ported from `src/data/`
+  - `Logic/`: dates, `Planner` (coverage, why-picked reasons, alternatives, week drafting, groceries), suggestions and the grocery list, `AppStore` (one `@Observable` store saved as JSON in Application Support), `GrandmaAgent` (the Worker's `/api/chat`) and `GrandmaRules` (offline fallback)
+  - `Screens/`: Onboarding, Today, Plan, List, Pantry, Recipe, Chat, Household ("Your kitchen")
+- Placement: Today = tonight's meal, Grandma's "needs your OK", the day's meals, budget, use soon. Plan = both weeks, swap/add from ranked alternatives, approve next week. List = grocery sections, coupons, own items, share. Pantry = soonest to spoil first, add with expiry, swipe for used up or "cook with it". Recipe = why picked, missing vs at home, add missing to list, steps, own photo. Grandma floats bottom right and opens chat with action cards. Google Calendar is not in the app yet.
+- `Planner.similarity` scores two recipes 0–1 from shared tags (60%) and ingredients (40%), ignoring near-universal tags ("quick", "vegetarian") and staples (garlic, oil, onion). 0.5 and up counts as "similar to a recipe you rated highly". The website's `similarity()` in `src/lib/why.ts` is still a stub.
+- The Kit tab (design gallery) is compiled into debug builds only.
+- Debug launch arguments for simulator screenshots: `-tab today|plan|list|pantry|kit|chat`, `-sample YES` (skip onboarding with the sample household), `-kitchen YES`, `-recipe <id>`, `-ask "<message>"` (sends a chat message), `-kit "<Section>"`, `-burst YES`.
+
 ## How personalisation works
 - Onboarding is deliberately short: who you cook for, which meals, which nights are busy. Everything else is learned in chat.
 - The profile (`Profile` in `src/data/types.ts`) holds likes, avoids, busy nights, weeknight minutes, budget, ratings and notes. `householdOf(profile, calendar)` merges profile busy days with calendar busy nights.
@@ -29,7 +47,7 @@ Agentic kitchen app (responsive web first, phone layout via CSS). The agent plan
 ## Keeping docs current
 - Update `README.md` in the same change whenever the repo changes significantly: a new or removed page or feature, a change to how to run, build, deploy or configure it (env vars, secrets, hosting), or a new dependency on an outside service. Keep this file in step too.
 
-## Design rules (from the designer)
+## Design rules for the website (from the designer)
 - No small titles or subtitles above or below headings, and no gray supporting text. Hierarchy comes from size and weight in ink colour.
 - No emoji in UI, copy or layer names. Icons are SVG (`src/components/Icon.tsx`).
 - Sans-serif only.

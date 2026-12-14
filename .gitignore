@@ -27,3 +27,8 @@ dist-ssr
 .cloudflare
 .secrets*
 .dev.vars*
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+ios/build/

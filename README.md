@@ -16,6 +16,16 @@ A meal-planning app with a kitchen agent, Grandma, who plans your meals every da
 - **Grandma**: the character who wanders the page, blinks, turns toward where she's walking, and opens the chat when clicked.
 - **Google Calendar** (optional): reads free/busy only, so busy evenings get quicker dinners.
 
+## iPhone app (in progress)
+
+Hearth is moving to a native iPhone app in SwiftUI, in `ios/`. The website stays live for now because its Worker also serves Grandma's chat.
+
+- Open `ios/Hearth.xcodeproj` in Xcode 26 and run on an iPhone simulator. It targets iOS 18 and up, iPhone only.
+- `ios/Hearth/DesignSystem/` holds the colours (built from Grandma's indigo and magenta), type (SF Pro and SF Mono) and soft surfaces. `Components/` holds the kit: buttons, chips, cards, recipe photos, sticker bursts, the week strip, grocery rows, chat bubbles and Grandma's floating button. `Grandma/` draws her natively from the same artwork as the web version.
+- The app centres on meal planning with Grandma and a digital pantry that tracks what's at home and what to use soon. The web app's planning logic is ported to Swift in `Model/` and `Logic/`, and the app saves its state on the phone.
+- First launch asks three questions (or uses a sample household). Tabs: Today, Plan (this week and next, swap or add meals, approve next week), List (groceries, coupons, your own items) and Pantry (soonest to spoil first, add items, used up). Recipes show why Grandma picked them, what's missing, the steps, and take your own photo. Grandma floats bottom right; her chat uses the live Worker's `/api/chat` and falls back to built-in rules offline. The OpenAI key never goes in the app.
+- Debug builds add a Kit tab that shows every component for design review.
+
 ## Run it locally
 
 ```bash
