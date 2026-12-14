@@ -43,7 +43,7 @@ struct RecipePhoto: View {
                     switch phase {
                     case .success(let image): photo(image)
                     case .failure: placeholder
-                    default: placeholder.overlay(alignment: .bottomTrailing) { ProgressView().padding(10) }
+                    default: placeholder.overlay(alignment: .bottomTrailing) { ProgressView().padding(Space.m) }
                     }
                 }
             case .none:

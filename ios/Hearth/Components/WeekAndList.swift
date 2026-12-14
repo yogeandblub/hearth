@@ -12,7 +12,7 @@ struct WeekStrip: View {
         HStack(spacing: 0) {
             ForEach(0..<7, id: \.self) { d in
                 Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { selected = d } } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: Space.s) {
                         Text(days[d])
                             .font(.hearthHeadline)
                             .frame(width: 40, height: 40)
@@ -42,7 +42,7 @@ struct GroceryRow: View {
 
     var body: some View {
         Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.55)) { checked.toggle() } } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: Space.m) {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(checked ? Palette.mint : Color.hearthInk)
@@ -65,12 +65,14 @@ struct GroceryRow: View {
 
 /// Chat bubbles: Grandma on blush (her tint) at the left, you on indigo at the right
 struct ChatBubble: View {
+    /// Grandma's face beside her bubbles; action cards indent to line up with the bubble
+    static let avatar: CGFloat = 30
     let text: String
     var fromGrandma = true
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if fromGrandma { GrandmaView(isIdle: false).frame(width: 30) } else { Spacer(minLength: 48) }
+        HStack(alignment: .bottom, spacing: Space.s) {
+            if fromGrandma { GrandmaView(isIdle: false).frame(width: Self.avatar) } else { Spacer(minLength: 48) }
             Text(text)
                 .font(.hearthBody)
                 .padding(.horizontal, 16).padding(.vertical, 12)

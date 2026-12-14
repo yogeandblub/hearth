@@ -24,7 +24,7 @@ struct OnboardingScreen: View {
     }
 
     private var questionsView: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: Space.xxl) {
             HStack {
                 GrandmaView().frame(width: 52)
                 Spacer()
@@ -38,7 +38,7 @@ struct OnboardingScreen: View {
             }
             Text(questions[step]).font(.hearthHero).fixedSize(horizontal: false, vertical: true)
                 .id(step).transition(.push(from: .trailing))
-            ScrollView { choices.padding(.vertical, 4) }
+            ScrollView { choices.padding(.vertical, Space.xs) }
             HStack {
                 if step > 0 { Button("Back") { withAnimation(.snappy) { step -= 1 } }.buttonStyle(.hearthQuiet) }
                 Spacer()
@@ -57,16 +57,16 @@ struct OnboardingScreen: View {
     }
 
     @ViewBuilder private var choices: some View {
-        let grid = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        let grid = [GridItem(.flexible(), spacing: Space.m), GridItem(.flexible(), spacing: Space.m)]
         switch step {
         case 0:
-            LazyVGrid(columns: grid, spacing: 10) {
+            LazyVGrid(columns: grid, spacing: Space.m) {
                 ForEach(1...6, id: \.self) { n in
                     choice(on: p.people == n, big: "\(n)", label: n == 1 ? "Just me" : n == 6 ? "6 or more" : "\(n) people") { p.people = n }
                 }
             }
         case 1:
-            VStack(spacing: 10) {
+            VStack(spacing: Space.m) {
                 ForEach(Slot.allCases) { s in
                     choice(on: p.meals.contains(s), big: nil, label: s.rawValue, symbol: s.symbol) {
                         if let i = p.meals.firstIndex(of: s) { p.meals.remove(at: i) } else { p.meals.append(s) }
@@ -74,7 +74,7 @@ struct OnboardingScreen: View {
                 }
             }
         default:
-            LazyVGrid(columns: grid, spacing: 10) {
+            LazyVGrid(columns: grid, spacing: Space.m) {
                 ForEach(0..<7, id: \.self) { d in
                     choice(on: p.busyDays.contains(d), big: Days.short[d], label: p.busyDays.contains(d) ? "Busy every week" : "Normal") {
                         if let i = p.busyDays.firstIndex(of: d) { p.busyDays.remove(at: i) } else { p.busyDays.append(d) }
@@ -86,16 +86,16 @@ struct OnboardingScreen: View {
 
     private func choice(on: Bool, big: String?, label: String, symbol: String? = nil, action: @escaping () -> Void) -> some View {
         Button { withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { action() } } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: Space.m) {
                 if let symbol { Image(systemName: symbol).font(.system(size: 20, weight: .semibold)) }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     if let big { Text(big).font(.hearthNumber) }
                     Text(label.uppercased()).font(.hearthData)
                 }
                 Spacer()
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22, weight: .semibold))
             }
-            .padding(16)
+            .padding(Space.l)
             .foregroundStyle(on ? Color.hearthOnAction : Color.hearthInk)
             .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).fill(on ? Color.hearthAction : Color.hearthCard))
             .softShadow(on ? 0.4 : 0.6)
@@ -106,7 +106,7 @@ struct OnboardingScreen: View {
     }
 
     private var planningView: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: Space.xl) {
             GrandmaView().frame(width: 120)
             Text("Planning your week").font(.hearthTitle)
             ProgressView().tint(Palette.indigo)

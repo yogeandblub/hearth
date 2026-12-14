@@ -29,7 +29,7 @@ struct TodayScreen: View {
                 if let planner = store.planner {
                     content(planner)
                         .padding(.horizontal, Metrics.gutter)
-                        .padding(.bottom, 120)
+                        .padding(.bottom, Space.xxl)
                 }
             }
             .background(Color.hearthBackground)
@@ -56,7 +56,7 @@ struct TodayScreen: View {
     @ViewBuilder private func content(_ planner: Planner) -> some View {
         let today = store.plan(.this)[Days.today]
         let featured = today.first { $0.slot == .dinner } ?? today.last
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: Space.l) {
             WeekStrip(selected: $selected, today: Days.today, busy: Set(planner.household.busy[.this] ?? []))
 
             if let featured, let r = Catalog.recipe(featured.recipeId) {
@@ -81,7 +81,7 @@ struct TodayScreen: View {
             }
             if let notice, store.approvals.isEmpty {
                 Label(notice, systemImage: "checkmark.circle.fill").font(.hearthHeadline).foregroundStyle(Color.hearthInk)
-                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                     .background(Capsule().fill(Color.mintTint))
                     .sensoryFeedback(.success, trigger: notice)
             }
@@ -93,7 +93,7 @@ struct TodayScreen: View {
             if !store.useSoon.isEmpty {
                 SectionTitle(text: "Use soon")
                 CardSurface {
-                    VStack(spacing: 14) {
+                    VStack(spacing: Space.l) {
                         ForEach(store.useSoon) { item in
                             HStack {
                                 Text(item.name).font(.hearthHeadline).foregroundStyle(Color.hearthInk)
@@ -117,7 +117,7 @@ struct TodayScreen: View {
         if !meals.isEmpty || selected != Days.today {
             SectionTitle(text: selected == Days.today ? "Also today" : Days.names[selected])
             CardSurface {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: Space.l) {
                     if meals.isEmpty { Text("Nothing planned.").font(.hearthBody).foregroundStyle(Color.hearthInk) }
                     ForEach(Array(meals.enumerated()), id: \.offset) { i, m in
                         if let r = Catalog.recipe(m.recipeId) {

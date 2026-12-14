@@ -21,11 +21,14 @@ final class AppStore {
         var messages: [Message] = []
         var pantry: [PantryItem] = Catalog.samplePantry()
         var photos: [String: String] = [:] // recipe id -> photo file name
+        var calendar: CalendarSync? // busy times from Google Calendar (or the sample), nil when not connected
+        var progress: KitchenProgress? // Grandma's achievement stickers; optional so older saves still load
     }
 
     private(set) var data: Data
     var chatOpen = false
     var chatDraft = ""
+    var calendarNeedsReconnect = false
 
     init() {
         data = Self.load() ?? Data()
@@ -35,7 +38,7 @@ final class AppStore {
     // MARK: Derived
 
     var profile: Profile? { data.profile }
-    var household: Household? { data.profile.map(Household.init) }
+    var household: Household? { data.profile.map { Household(profile: $0, calendar: data.calendar) } }
     var pantryByKey: [String: PantryItem] { Dictionary(data.pantry.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a }) }
     var planner: Planner? { household.map { Planner(household: $0, pantry: pantryByKey) } }
 
@@ -60,7 +63,7 @@ final class AppStore {
     // MARK: Household
 
     func finishOnboarding(_ profile: Profile) {
-        let p = Planner(household: Household(profile: profile), pantry: pantryByKey)
+        let p = Planner(household: Household(profile: profile, calendar: data.calendar), pantry: pantryByKey)
         mutate { d in
             d.profile = profile
             d.weeks = [.this: p.draftWeek(.this, fromDay: Days.today, keep: d.weeks[.this] ?? []), .next: p.draftWeek(.next)]
@@ -77,11 +80,37 @@ final class AppStore {
     func updateProfile(_ change: (inout Profile) -> Void) {
         guard var p = data.profile else { return }
         change(&p)
-        let next = data.nextApproved ? nil : Planner(household: Household(profile: p), pantry: pantryByKey).draftWeek(.next)
+        let next = data.nextApproved ? nil : Planner(household: Household(profile: p, calendar: data.calendar), pantry: pantryByKey).draftWeek(.next)
         mutate { d in
             d.profile = p
             if let next { d.weeks[.next] = next }
         }
+    }
+
+    // MARK: Calendar
+
+    /// A new calendar reading (or nil to disconnect). Busy nights change, so next week is redrafted
+    /// unless it's already approved; this week's busy nights surface as suggestions on Today.
+    func syncCalendar(_ calendar: CalendarSync?) {
+        let next = data.nextApproved ? nil : data.profile.map {
+            Planner(household: Household(profile: $0, calendar: calendar), pantry: pantryByKey).draftWeek(.next)
+        }
+        mutate { d in
+            if calendar != nil && d.progress?.count(.calendarLinked) ?? 0 == 0 { d.bump(.calendarLinked) }
+            d.calendar = calendar
+            if let next { d.weeks[.next] = next }
+        }
+    }
+
+    /// Re-reads Google Calendar when the last sync is older than `maxAge`. Quiet on failure: the last reading stays.
+    func refreshCalendar(maxAge: TimeInterval = 30 * 60) async {
+        guard let c = data.calendar, c.source == .google, Date.now.timeIntervalSince(c.syncedAt) > maxAge else { return }
+        do {
+            let blocks = try await GoogleCalendar.fetchBusy()
+            syncCalendar(CalendarSync(source: .google, blocks: blocks, syncedAt: .now))
+        } catch CalendarError.signedOut {
+            calendarNeedsReconnect = true
+        } catch {}
     }
 
     // MARK: Plan
@@ -91,12 +120,44 @@ final class AppStore {
         mutate { d in d.weeks[week] = updated }
     }
 
-    func approveNext() { mutate { $0.nextApproved = true } }
+    func approveNext() {
+        let next = plan(.next)
+        let cost = planner?.weekGroceries(next).cost ?? 0
+        let underBudget = profile.map { cost > 0 && cost <= Double($0.budget) } ?? false
+        let greenDinners = next.flatMap { $0 }.filter { $0.slot == .dinner && Catalog.recipe($0.recipeId)?.tags.contains("vegetarian") == true }.count
+        mutate { d in
+            d.nextApproved = true
+            d.bump(.weeksApproved)
+            if underBudget { d.bump(.underBudgetWeeks) }
+            if greenDinners >= 5 { d.bump(.greenWeeks) }
+        }
+    }
+
+    // MARK: Stickers
+
+    #if DEBUG
+    func debugSetProgress(_ p: KitchenProgress) { mutate { $0.progress = p } }
+    #endif
+
+    var progress: KitchenProgress { data.progress ?? KitchenProgress() }
+
+    /// Show or hide an earned sticker around the avatar. Returns false when five are already up.
+    @discardableResult
+    func toggleFeatured(_ a: Achievement) -> Bool {
+        var p = progress
+        if p.featured.isEmpty { p.featured = p.showcase.map(\.id) } // start from what's showing now
+        if let i = p.featured.firstIndex(of: a.id) { p.featured.remove(at: i) }
+        else if p.isEarned(a) && p.featured.count < KitchenProgress.maxFeatured { p.featured.append(a.id) }
+        else { return false }
+        mutate { $0.progress = p }
+        return true
+    }
 
     func resolve(_ a: Approval, accepted: Bool) {
         let updated = a.effect.map { e in (e.week, Self.place(plan(e.week), e.day, e.slot, e.recipeId)) }
         mutate { d in
             if !accepted { d.dismissed.append(a.id); return }
+            d.bump(.swapsAccepted)
             if let (week, plan) = updated { d.weeks[week] = plan }
             if let c = a.clip, !d.clipped.contains(c) { d.clipped.append(c) }
             d.dismissed.append(a.id)
@@ -118,9 +179,9 @@ final class AppStore {
     }
     func removeFromList(_ item: String) { mutate { d in d.list.removeAll { $0 == item }; d.checked.removeAll { $0 == item } } }
     func toggleChecked(_ item: String) {
-        mutate { d in if d.checked.contains(item) { d.checked.removeAll { $0 == item } } else { d.checked.append(item) } }
+        mutate { d in if d.checked.contains(item) { d.checked.removeAll { $0 == item } } else { d.checked.append(item); d.bump(.basketed) } }
     }
-    func clip(_ key: String) { mutate { d in if !d.clipped.contains(key) { d.clipped.append(key) } } }
+    func clip(_ key: String) { mutate { d in if !d.clipped.contains(key) { d.clipped.append(key); d.bump(.clipped) } } }
 
     // MARK: Pantry
 
@@ -134,9 +195,10 @@ final class AppStore {
         mutate { d in
             d.pantry.removeAll { $0.key == key }
             d.pantry.append(PantryItem(key: key, name: trimmed, expires: expires))
+            d.bump(.pantryAdded)
         }
     }
-    func usedUp(_ item: PantryItem) { mutate { d in d.pantry.removeAll { $0.key == item.key } } }
+    func usedUp(_ item: PantryItem) { mutate { d in d.pantry.removeAll { $0.key == item.key }; d.bump(.usedUp) } }
 
     // MARK: Photos
 
@@ -150,13 +212,13 @@ final class AppStore {
         let jpeg = UIImage(data: bytes).flatMap { $0.preparingThumbnail(of: CGSize(width: 1200, height: 1200 * $0.size.height / max($0.size.width, 1))) }?.jpegData(compressionQuality: 0.8) ?? bytes
         let file = "photo-\(recipeId).jpg"
         try? jpeg.write(to: Self.dir.appending(path: file))
-        mutate { $0.photos[recipeId] = file }
+        mutate { $0.photos[recipeId] = file; $0.bump(.photos) }
     }
 
     // MARK: Chat
 
     func openChat(_ draft: String = "") { chatDraft = draft; chatOpen = true }
-    func push(_ m: Message) { mutate { $0.messages.append(m) } }
+    func push(_ m: Message) { mutate { $0.messages.append(m); if m.from == .you { $0.bump(.chats) } } }
     func markCardDone(_ messageId: UUID, _ index: Int) {
         mutate { d in
             guard let m = d.messages.firstIndex(where: { $0.id == messageId }), index < d.messages[m].cards.count else { return }
@@ -170,6 +232,7 @@ final class AppStore {
     }
 
     func reset() {
+        if data.calendar?.source == .google { Task { await GoogleCalendar.disconnect() } }
         for file in data.photos.values { try? FileManager.default.removeItem(at: Self.dir.appending(path: file)) }
         mutate { $0 = Data() }
     }
@@ -189,7 +252,7 @@ final class AppStore {
             d.nextApproved = false
             d.dismissed = []
             if let p = d.profile {
-                let planner = Planner(household: Household(profile: p), pantry: pantry)
+                let planner = Planner(household: Household(profile: p, calendar: d.calendar), pantry: pantry)
                 if (d.weeks[.this] ?? []).isEmpty { d.weeks[.this] = planner.draftWeek(.this) }
                 d.weeks[.next] = planner.draftWeek(.next)
             }
@@ -216,5 +279,14 @@ final class AppStore {
     }
     private func save() {
         if let bytes = try? JSONEncoder().encode(data) { try? bytes.write(to: Self.file, options: .atomic) }
+    }
+}
+
+extension AppStore.Data {
+    /// Count something the household did, for Grandma's stickers
+    mutating func bump(_ c: Achievement.Counter) {
+        var p = progress ?? KitchenProgress()
+        p.bump(c)
+        progress = p
     }
 }

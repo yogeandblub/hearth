@@ -68,6 +68,10 @@ struct RootView: View {
         .onAppear {
             if DebugLaunch.value("tab") == "chat" { store.openChat() }
             if DebugLaunch.flag("sample"), store.profile == nil { store.finishOnboarding(Catalog.sampleProfile) }
+            if DebugLaunch.flag("stickers") { store.debugSetProgress(Achievements.sample) }
+            if DebugLaunch.flag("sampleCalendar"), store.data.calendar == nil {
+                store.syncCalendar(CalendarSync(source: .sample, blocks: GoogleCalendar.sampleBusy(), syncedAt: .now))
+            }
         }
     }
 }

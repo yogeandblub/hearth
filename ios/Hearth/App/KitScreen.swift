@@ -28,7 +28,12 @@ struct KitScreen: View {
                             GrandmaButton {}
                         }
                     }
-                    section("Stickers") { KitchenProfile().frame(maxWidth: .infinity) }
+                    section("Stickers") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Space.l)], spacing: Space.xl) {
+                            ForEach(Achievements.all.dropFirst(Int(DebugLaunch.value("kitSkip") ?? "") ?? 0)) { a in AchievementSticker(art: a.art, size: 150) }
+                        }
+                        KitchenProfile(stickers: Array(Achievements.all.prefix(5)), earnedCount: 5).frame(maxWidth: .infinity)
+                    }
                     section("Colour") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
                             swatch("Indigo", Palette.indigo, "#2E3192", light: false)

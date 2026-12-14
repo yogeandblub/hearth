@@ -76,13 +76,16 @@ struct Profile: Codable, Hashable {
 }
 
 /// Everything the planning logic needs to know about the household
+/// The profile plus its busy nights: the ones the household told us, merged with the ones the calendar shows
 struct Household {
     let profile: Profile
     let busy: [Week: [Int]]
-    init(profile: Profile) {
+    init(profile: Profile, calendar: CalendarSync? = nil) {
         self.profile = profile
-        let days = Array(Set(profile.busyDays)).sorted()
-        busy = [.this: days, .next: days]
+        let fromCalendar = calendar.map { BusyNights.nights($0.blocks) } ?? [:]
+        busy = Dictionary(uniqueKeysWithValues: [Week.this, .next].map { w in
+            (w, Array(Set(profile.busyDays + fromCalendar[w, default: []])).sorted())
+        })
     }
 }
 

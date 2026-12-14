@@ -44,6 +44,8 @@ struct PantryScreen: View {
                 .listRowBackground(Color.hearthCard)
             }
             .scrollContentBackground(.hidden)
+            .contentMargins(.horizontal, Space.xl, for: .scrollContent)
+            .listSectionSpacing(Space.xxl)
             .contentMargins(.bottom, 100, for: .scrollContent)
             .background(Color.hearthBackground)
             .navigationTitle("Pantry")
@@ -65,25 +67,25 @@ struct PantryScreen: View {
     private func row(_ item: PantryItem) -> some View {
         let uses = Catalog.recipes.filter { $0.ingredients.contains { $0.key == item.key } }.count
         return HStack {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 Text(item.name).font(.hearthBody.weight(.semibold)).foregroundStyle(Color.hearthInk)
-                Text(uses > 0 ? "IN \(uses) RECIPE\(uses > 1 ? "S" : "")" : "STAPLE").font(.hearthData).foregroundStyle(Color.hearthInk)
+                Text(uses > 0 ? "In \(uses) recipe\(uses > 1 ? "s" : "")" : "Staple").font(.hearthCaption).foregroundStyle(Color.hearthInk)
             }
             Spacer()
             if let d = item.daysLeft {
                 Chip(text: expiryText(d), kind: d <= 3 ? .useSoon : .neutral, symbol: d <= 3 ? "hourglass" : "calendar")
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Space.xs)
     }
 
     private func dealRow(_ deal: Deal) -> some View {
         let on = store.data.clipped.contains(deal.key)
         return HStack {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 Text(deal.key.replacingOccurrences(of: "-", with: " ").capitalized).font(.hearthBody.weight(.semibold))
-                Text("\(deal.save.uppercased()) AT \(deal.store.uppercased())\(Catalog.prices[deal.key].map { ", USUALLY \(money($0))" } ?? "")")
-                    .font(.hearthData)
+                Text("\(deal.save) at \(deal.store)\(Catalog.prices[deal.key].map { ", usually \(money($0))" } ?? "")")
+                    .font(.hearthCaption)
             }
             .foregroundStyle(Color.hearthInk)
             Spacer()
@@ -105,11 +107,11 @@ struct AddPantryItem: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: Space.l) {
             Text("Add to pantry").font(.hearthTitle)
             TextField("What is it? Spinach, milk, salmon…", text: $name)
                 .focused($focused)
-                .padding(14)
+                .padding(Space.m)
                 .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).fill(Color.hearthCard))
                 .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).strokeBorder(Color.hearthLine))
             Toggle("Goes off", isOn: $tracksExpiry.animation())

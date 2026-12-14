@@ -12,14 +12,14 @@ struct ChatScreen: View {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
+                        LazyVStack(alignment: .leading, spacing: Space.l) {
                             ForEach(store.data.messages) { m in
                                 ChatBubble(text: m.text, fromGrandma: m.from == .agent)
                                 ForEach(Array(m.cards.enumerated()), id: \.offset) { i, card in
-                                    ActionCard(card: card, messageId: m.id, index: i).padding(.leading, 38)
+                                    ActionCard(card: card, messageId: m.id, index: i).padding(.leading, ChatBubble.avatar + Space.s)
                                 }
                             }
-                            if thinking { ThinkingDots().padding(.leading, 38) }
+                            if thinking { ThinkingDots().padding(.leading, ChatBubble.avatar + Space.s) }
                             Color.clear.frame(height: 1).id("end")
                         }
                         .padding(Metrics.gutter)
@@ -35,7 +35,7 @@ struct ChatScreen: View {
             .background(Color.hearthBackground)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Space.s) {
                         GrandmaView().frame(width: 28)
                         Text("Grandma").font(.hearthHeadline).foregroundStyle(Color.hearthInk)
                     }
@@ -55,7 +55,7 @@ struct ChatScreen: View {
 
     private var suggestionRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: Space.s) {
                 ForEach(GrandmaRules.suggestions, id: \.self) { q in
                     Button(q) { send(q) }
                         .font(.hearthCaption)
@@ -67,11 +67,11 @@ struct ChatScreen: View {
             }
             .padding(.horizontal, Metrics.gutter)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, Space.s)
     }
 
     private var inputBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.m) {
             TextField("Ask Grandma", text: $text, axis: .vertical)
                 .lineLimit(1...4)
                 .focused($focused)
@@ -88,7 +88,7 @@ struct ChatScreen: View {
             .accessibilityLabel("Send")
         }
         .foregroundStyle(Color.hearthInk)
-        .padding(.horizontal, Metrics.gutter).padding(.bottom, 10)
+        .padding(.horizontal, Metrics.gutter).padding(.bottom, Space.m)
     }
 
     private func send(_ value: String) {
@@ -156,12 +156,12 @@ struct ActionCard: View {
             .disabled(done)
             .sensoryFeedback(.success, trigger: done)
         case let .learned(facts):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 Label("SAVED TO YOUR HOUSEHOLD", systemImage: "sparkles").font(.hearthData)
                 ForEach(facts, id: \.self) { Text($0).font(.hearthBody) }
             }
             .foregroundStyle(Color.hearthInk)
-            .padding(14)
+            .padding(Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).fill(Color.mintTint))
         }
@@ -169,7 +169,7 @@ struct ActionCard: View {
 
     private func recipeCard<Extra: View>(_ id: String, _ route: RecipeRoute, note: String?, @ViewBuilder extra: () -> Extra) -> some View {
         CardSurface(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 if let r = Catalog.recipe(id) {
                     NavigationLink(value: route) { MealRow(recipe: r, photo: store.photo(for: id)) }.buttonStyle(.plain)
                 }

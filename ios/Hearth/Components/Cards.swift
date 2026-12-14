@@ -52,29 +52,29 @@ struct TonightCard: View {
     var start: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Space.l) {
             RecipePhoto(source: photo, placeholder: recipe.placeholder)
                 .frame(height: 200)
                 .overlay(alignment: .topLeading) {
                     Text(title.uppercased()).font(.hearthData)
                         .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(Capsule().fill(.white)).foregroundStyle(Palette.indigo).padding(10)
+                        .background(Capsule().fill(.white)).foregroundStyle(Palette.indigo).padding(Space.m)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius - 8, style: .continuous))
             Text(recipe.name)
                 .font(.hearthHero)
                 .foregroundStyle(Color.hearthInk)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Space.s)
             ChipRow(chips: [Chip(text: "\(recipe.minutes) min", kind: .time), Chip(text: "\(coverage.have.count) at home", kind: .atHome)]
                 + (useSoon > 0 ? [Chip(text: "\(useSoon) use soon", kind: .useSoon)] : [])
                 + (coverage.missing.isEmpty ? [] : [Chip(text: "\(coverage.missing.count) to buy", kind: .deal, symbol: "cart.fill")]))
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Space.s)
             Button("Start cooking", action: start)
                 .buttonStyle(.hearth(.primary, fullWidth: true))
         }
-        .padding(12)
-        .padding(.bottom, 6)
+        .padding(Space.m)
+        .padding(.bottom, Space.s)
         .insetCard()
     }
 }
@@ -87,9 +87,9 @@ struct MealRow: View {
     var chips: [Chip] = []
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: Space.m) {
             RecipePhoto(source: photo, placeholder: recipe.placeholder).frame(width: 72, height: 64).clipShape(Cloud())
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 Text(recipe.name).font(.hearthHeadline).foregroundStyle(Color.hearthInk).multilineTextAlignment(.leading)
                 ChipRow(chips: (slot.map { [Chip(text: $0.rawValue, kind: .neutral, symbol: $0.symbol)] } ?? [])
                     + [Chip(text: "\(recipe.minutes) min", kind: .time)] + chips)
@@ -109,12 +109,12 @@ struct ApprovalCard: View {
 
     var body: some View {
         CardSurface(fill: .blush) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: Space.m) {
                 GrandmaView(isIdle: false).frame(width: 40)
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: Space.l) {
                     Text(message).font(.hearthBody.weight(.medium)).foregroundStyle(Color.hearthInk)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 10) {
+                    HStack(spacing: Space.m) {
                         Button(approveLabel, action: approve).buttonStyle(.hearthPrimary)
                         Button("Not now", action: dismiss).buttonStyle(.hearthQuiet)
                     }
@@ -131,7 +131,7 @@ struct BudgetMeter: View {
 
     var body: some View {
         CardSurface {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(money(spent)).font(.hearthNumber).foregroundStyle(Color.hearthInk)
                     Text("of \(money(budget)) this week").font(.hearthBody).foregroundStyle(Color.hearthInk)
@@ -156,16 +156,17 @@ struct BudgetMeter: View {
 struct StatRow: View {
     let stats: [(value: String, label: String)]
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: Space.m) {
             ForEach(stats.indices, id: \.self) { i in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     Text(stats[i].value).font(.hearthNumber).foregroundStyle(Color.hearthInk).contentTransition(.numericText())
+                        .lineLimit(1).minimumScaleFactor(0.6)
                     Text(stats[i].label.uppercased()).font(.hearthData).foregroundStyle(Color.hearthInk)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(16)
+        .padding(Space.l)
         .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Color.hearthCard))
         .softShadow(0.5)
         .accessibilityElement(children: .combine)
@@ -176,6 +177,6 @@ struct StatRow: View {
 struct SectionTitle: View {
     let text: String
     var body: some View {
-        Text(text).font(.hearthTitle).foregroundStyle(Color.hearthInk).padding(.top, 8)
+        Text(text).font(.hearthTitle).foregroundStyle(Color.hearthInk).padding(.top, Space.s)
     }
 }

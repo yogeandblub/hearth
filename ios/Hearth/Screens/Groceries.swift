@@ -42,6 +42,8 @@ struct ListScreen: View {
                         }
                     }
                     .scrollContentBackground(.hidden)
+                    .contentMargins(.horizontal, Space.xl, for: .scrollContent)
+                    .listSectionSpacing(Space.xxl)
                     .contentMargins(.bottom, 100, for: .scrollContent)
                 }
             }
@@ -61,7 +63,7 @@ struct ListScreen: View {
     private func row(_ item: Planner.ListItem) -> some View {
         let on = store.data.checked.contains(item.name)
         let clipped = item.dealKey.map { store.data.clipped.contains($0) } ?? false
-        return HStack(spacing: 12) {
+        return HStack(spacing: Space.m) {
             Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { store.toggleChecked(item.name) } } label: {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 26, weight: .semibold))
@@ -72,10 +74,10 @@ struct ListScreen: View {
             .sensoryFeedback(.impact(weight: .light), trigger: on)
             .accessibilityLabel("\(item.name), \(on ? "in the basket" : "not in the basket")")
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 Text(item.name).font(.hearthBody.weight(.semibold)).strikethrough(on).foregroundStyle(Color.hearthInk)
                 if !item.forMeals.isEmpty {
-                    Text("FOR \(item.forMeals.joined(separator: ", ").uppercased())").font(.hearthData).foregroundStyle(Color.hearthInk).lineLimit(2)
+                    Text("For \(andList(item.forMeals.map { $0.lowercased() }))").font(.hearthCaption).foregroundStyle(Color.hearthInk).lineLimit(2)
                 }
                 if let deal = item.deal, let key = item.dealKey {
                     Button { store.clip(key) } label: {
@@ -89,7 +91,7 @@ struct ListScreen: View {
             Spacer()
             if let price = item.price { Text(money(price - item.save)).font(.hearthData).foregroundStyle(Color.hearthInk) }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
         .opacity(on ? 0.6 : 1)
     }
 

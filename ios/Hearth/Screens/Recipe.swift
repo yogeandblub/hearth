@@ -7,7 +7,7 @@ struct RecipeScreen: View {
 
     var body: some View {
         if let r = Catalog.recipe(route.recipeId), let planner = store.planner {
-            ScrollView { content(r, planner).padding(.bottom, 120) }
+            ScrollView { content(r, planner).padding(.bottom, Space.xxl) }
                 .background(Color.hearthBackground)
                 .navigationBarTitleDisplayMode(.inline)
         } else {
@@ -22,13 +22,13 @@ struct RecipeScreen: View {
         let allAdded = cov.missing.allSatisfy { onList.contains($0.ingredient.name) }
         let photo = Binding(get: { store.photo(for: r.id) }, set: { store.setPhoto($0, for: r.id) })
 
-        return VStack(alignment: .leading, spacing: 20) {
+        return VStack(alignment: .leading, spacing: Space.xl) {
             RecipePhoto(source: photo.wrappedValue, placeholder: r.placeholder)
                 .frame(height: 280)
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-                .overlay(alignment: .bottomTrailing) { AddPhotoButton(source: photo).padding(12) }
+                .overlay(alignment: .bottomTrailing) { AddPhotoButton(source: photo).padding(Space.m) }
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 Text(r.name).font(.hearthHero).foregroundStyle(Color.hearthInk).fixedSize(horizontal: false, vertical: true)
                 ChipRow(chips: (route.slot.map { [Chip(text: "\(Days.label(route.week, route.day)) \($0.rawValue.lowercased())", kind: .neutral, symbol: $0.symbol)] } ?? [])
                     + [Chip(text: "\(r.minutes) min", kind: .time), Chip(text: "Serves \(r.servings)", kind: .neutral, symbol: "person.2.fill"), coverageChip(cov)])
@@ -36,8 +36,8 @@ struct RecipeScreen: View {
 
             if !reasons.isEmpty {
                 CardSurface(fill: .blush) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: Space.m) {
+                        HStack(spacing: Space.m) {
                             GrandmaView(isIdle: false).frame(width: 32)
                             Text("Why I picked this").font(.hearthHeadline)
                         }
@@ -51,9 +51,9 @@ struct RecipeScreen: View {
 
             SectionTitle(text: "Ingredients")
             CardSurface {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Space.m) {
                     if !cov.missing.isEmpty {
-                        Text("MISSING (\(cov.missing.count))").font(.hearthData)
+                        Text("Missing (\(cov.missing.count))").font(.hearthCaption)
                         ForEach(cov.missing, id: \.self) { m in
                             HStack {
                                 Image(systemName: "cart").frame(width: 22)
@@ -69,9 +69,9 @@ struct RecipeScreen: View {
                         .buttonStyle(HearthButtonStyle(kind: allAdded ? .secondary : .primary, fullWidth: true))
                         .disabled(allAdded)
                         .sensoryFeedback(.success, trigger: allAdded)
-                        Divider().overlay(Color.hearthLine).padding(.vertical, 4)
+                        Divider().overlay(Color.hearthLine).padding(.vertical, Space.xs)
                     }
-                    Text("AT HOME (\(cov.have.count))").font(.hearthData)
+                    Text("At home (\(cov.have.count))").font(.hearthCaption)
                     ForEach(cov.have, id: \.self) { i in
                         HStack {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.mint).frame(width: 22)
@@ -86,9 +86,9 @@ struct RecipeScreen: View {
             }
 
             SectionTitle(text: "Steps")
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Space.l) {
                 ForEach(Array(r.steps.enumerated()), id: \.offset) { n, step in
-                    HStack(alignment: .top, spacing: 14) {
+                    HStack(alignment: .top, spacing: Space.m) {
                         Text("\(n + 1)").font(.hearthData.weight(.bold))
                             .frame(width: 30, height: 30).background(Circle().fill(Color.lilac))
                         Text(step).font(.hearthBody).fixedSize(horizontal: false, vertical: true)
