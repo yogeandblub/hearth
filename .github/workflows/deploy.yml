@@ -46,9 +46,9 @@ jobs:
         run: |
           mkdir out
           cat > out/index.html <<HTML
-          <!doctype html><meta charset="utf-8"><title>Agent Grandma has moved</title>
-          <script>location.replace("$SITE_URL" + location.pathname.replace(/^\/agent-grandma/, "") + location.search + location.hash)</script>
-          <p>Agent Grandma has moved to <a href="$SITE_URL">$SITE_URL</a>.</p>
+          <!doctype html><meta charset="utf-8"><title>Hearth has moved</title>
+          <script>location.replace("$SITE_URL" + location.pathname.replace(/^\/(hearth|agent-grandma)/, "") + location.search + location.hash)</script>
+          <p>Hearth has moved to <a href="$SITE_URL">$SITE_URL</a>.</p>
           HTML
           cp out/index.html out/404.html
       - uses: actions/upload-pages-artifact@v3

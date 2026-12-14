@@ -4,7 +4,7 @@
 // Google popup and grants read access to free/busy times only (no event titles or details).
 // The OAuth client ID is public by design, so it is safe in a static site. Set it in
 // .env.local as VITE_GOOGLE_CLIENT_ID, and add the site's origins to that client in
-// Google Cloud Console (http://localhost:5173 and https://agent-grandma.cdantonio-portfolio.workers.dev).
+// Google Cloud Console (http://localhost:5173 and https://hearth.cdantonio-portfolio.workers.dev).
 import type { Week } from '../data/types'
 import { dateFor } from './dates'
 

@@ -1,10 +1,10 @@
-# Agent Grandma
+# Hearth
 
 Agentic kitchen app (responsive web first, phone layout via CSS). The agent plans meals daily and weekly, writes recipes and grocery lists, collects coupons; the user approves anything that spends money or changes the week.
 
 - Concept, flows and screens (Figma): https://www.figma.com/design/s4SQwqApXLH2csYyEfSJtm. The page "Redesign: grid" holds captures of the current build.
 - Stack: React + Vite + TypeScript, react-router. Hosted on Cloudflare as one Worker (`cloudflare.config.ts`): the Vite build is served as static assets with single-page fallback, and only `/api/*` runs `worker/index.ts`.
-- Live: https://agent-grandma.cdantonio-portfolio.workers.dev. Pushing to main deploys via `.github/workflows/deploy.yml` (needs repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, variable `SITE_URL`). Manual deploy: `npx cf deploy`. The old GitHub Pages address only forwards to the live site. Mock data in `src/data/mock.ts` (recipes, pantry, deals) stands in for real sources.
+- Live: https://hearth.cdantonio-portfolio.workers.dev. Pushing to main deploys via `.github/workflows/deploy.yml` (needs repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, variable `SITE_URL`). Manual deploy: `npx cf deploy`. The old GitHub Pages address only forwards to the live site, and `legacy-redirect/` (deployed by hand) keeps the old agent-grandma address redirecting here. Mock data in `src/data/mock.ts` (recipes, pantry, deals) stands in for real sources.
 - Pages: Welcome (onboarding, outside the shell) → Home, Plan, List, Kitchen, Recipe. Chat opens over any page from its tab; `#chat` or `?chat` on a URL opens it.
 - Visual language: square 1px black grid, condensed bold uppercase display type, instant invert on hover. Motion notes from the reference site are in `docs/reference-onlybags-motion.md`.
 
@@ -14,7 +14,7 @@ Agentic kitchen app (responsive web first, phone layout via CSS). The agent plan
 - Planning: `src/lib/plan.ts` `draftWeek` scores recipes with `src/lib/why.ts` reasons. `src/lib/nudges.ts` produces the "Needs your OK" suggestions. Changing the profile or calendar redrafts next week unless it is already approved.
 
 ## State
-- `src/state/store.tsx` holds profile, calendar, both weeks, approvals, list, coupons and chat, saved to localStorage under `agent-grandma:v3`. Bump the key when the stored shape changes.
+- `src/state/store.tsx` holds profile, calendar, both weeks, approvals, list, coupons and chat, saved to localStorage under `hearth:v3`. Bump the key when the stored shape changes.
 - Every page reads plans from the store, never straight from mock data.
 
 ## Chat agent
@@ -23,8 +23,11 @@ Agentic kitchen app (responsive web first, phone layout via CSS). The agent plan
 - Never put the key in client code, a `VITE_` variable, a commit or a build. If no endpoint answers, chat falls back to the rule-based `learn()` / `respond()` in `src/lib/agent.ts`.
 
 ## Google Calendar
-- `src/lib/gcal.ts` reads free/busy only (scope `calendar.freebusy`) through Google Identity Services. It needs `VITE_GOOGLE_CLIENT_ID` (public). Authorised origins: `http://localhost:5173` and `https://agent-grandma.cdantonio-portfolio.workers.dev`.
+- `src/lib/gcal.ts` reads free/busy only (scope `calendar.freebusy`) through Google Identity Services. It needs `VITE_GOOGLE_CLIENT_ID` (public). Authorised origins: `http://localhost:5173` and `https://hearth.cdantonio-portfolio.workers.dev`.
 - Without a client ID the UI offers a sample calendar. `isBusyEvening()` decides what counts as a busy night.
+
+## Keeping docs current
+- Update `README.md` in the same change whenever the repo changes significantly: a new or removed page or feature, a change to how to run, build, deploy or configure it (env vars, secrets, hosting), or a new dependency on an outside service. Keep this file in step too.
 
 ## Design rules (from the designer)
 - No small titles or subtitles above or below headings, and no gray supporting text. Hierarchy comes from size and weight in ink colour.

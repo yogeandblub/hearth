@@ -112,7 +112,7 @@ export function ChatPanel() {
       <aside className="chat" role="dialog" aria-label="Chat with your agent">
         <header className="chat__head">
           <span className="brand__mark"><Icon name="spark" size={16} /></span>
-          <h2>Agent Grandma</h2>
+          <h2>Grandma</h2>
           <button className="icon-btn" onClick={s.closeChat} aria-label="Close chat"><Icon name="close" size={20} /></button>
         </header>
 

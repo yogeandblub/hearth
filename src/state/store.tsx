@@ -34,7 +34,7 @@ interface Data {
   messages: Message[]
 }
 
-const KEY = 'agent-grandma:v3'
+const KEY = 'hearth:v3'
 const seed = (): Data => ({
   profile: null,
   calendar: null,

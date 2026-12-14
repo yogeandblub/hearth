@@ -63,7 +63,7 @@ export function Shell() {
   return (
     <div className="shell">
       <header className="topbar">
-        <NavLink to="/" className="brand">Agent Grandma</NavLink>
+        <NavLink to="/" className="brand">Hearth</NavLink>
         <Tabs className="tabs tabs--top" left={left} />
       </header>
       <main className="page">

@@ -106,7 +106,7 @@ export function Welcome() {
   return (
     <div className="welcome">
       <header className="topbar">
-        <span className="brand">Agent Grandma</span>
+        <span className="brand">Hearth</span>
         <ol className="progress" aria-label={`Question ${step + 1} of ${steps.length}`}>
           {steps.map((_, i) => <li key={i} className={i <= step ? 'progress--on' : ''} />)}
         </ol>

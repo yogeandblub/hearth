@@ -24,7 +24,7 @@ Nuxt (Vue 2) + three.js (GLTF + Draco) + anime.js. One fixed full-screen `<canva
 - Small uppercase labels with letter-spacing `.05em`, on white. Everything moving is product; the chrome holds still.
 - Three camera states form a small state machine: `hidden` (route is not `/`), `normal` (peek) and `zoom` (cart open).
 
-## Ideas for Agent Grandma (design choices, not observed)
+## Ideas for Hearth (design choices, not observed)
 - Meal art in tiles could turn or steam in a slow loop, like the bag turntables. Hover could scale the food with a .25s ease, and food is never tilted.
 - A camera tween from peek to open (500ms ease-in-out) could carry the grocery basket or list, so items visibly drop in when added from a recipe ("Add missing to list"). That matches the drop-in at 1500ms easeOutCubic.
 - Instant invert on nav and buttons is a cheap, confident hover. It would replace the current fades.

@@ -5,7 +5,7 @@ import * as entrypoint from './worker/index.ts' with { type: 'cf-worker' }
 // One Worker serves the whole site: the Vite build as static assets, plus /api/* in worker/index.ts
 export default defineConfig({
   worker: {
-    name: 'agent-grandma',
+    name: 'hearth',
     entrypoint,
     compatibilityDate: '2026-12-01',
     assets: {

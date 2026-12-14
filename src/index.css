@@ -1,4 +1,4 @@
-/* Agent Grandma: grid redesign.
+/* Hearth: grid redesign.
    Reference: onlybags.biz (see docs/reference-onlybags-motion.md). Square 1px ink grid, still chrome,
    only the food moves. Hover on links and buttons is an instant invert; tiles ease over .25s. */
 :root {
