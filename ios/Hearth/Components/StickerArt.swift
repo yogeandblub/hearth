@@ -106,7 +106,7 @@ struct AchievementSticker: View {
                 .offset(y: short ? size * 0.02 : size * 0.01)
             VStack(spacing: size * 0.012) {
                 if art.barcode && !short { Barcode(seed: art.arc).fill(ink).frame(width: size * 0.3, height: size * 0.06) }
-                Text(art.code).font(.system(size: codeSize, weight: .bold, design: .monospaced)).foregroundStyle(ink)
+                Text(art.code).font(.system(size: codeSize, weight: .heavy)).foregroundStyle(ink)
                     .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: w * 0.5)
             }
             .frame(maxHeight: .infinity, alignment: .bottom)

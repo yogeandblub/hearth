@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The digital pantry: what's at home, soonest to spoil first, plus this week's deals
+/// The digital pantry: what's at home, soonest to spoil first (coupons live on the List, under what they discount)
 struct PantryScreen: View {
     @Environment(AppStore.self) private var store
     @State private var filter = Filter.all
@@ -21,13 +21,17 @@ struct PantryScreen: View {
                 .listRowInsets(EdgeInsets())
 
                 Section {
+                    if items.isEmpty {
+                        Text(store.data.pantry.isEmpty ? "Nothing here yet. Tap + to add what's in your kitchen, and Grandma will cook from it first." : "Nothing needs using soon.")
+                            .font(.hearthBody).foregroundStyle(Color.hearthInk).padding(.vertical, Space.xs)
+                    }
                     ForEach(items) { item in
                         row(item)
                             .swipeActions {
                                 Button("Used up", systemImage: "checkmark") { withAnimation { store.usedUp(item) } }.tint(Palette.mint)
                             }
                             .swipeActions(edge: .leading) {
-                                Button("Cook with it", systemImage: "frying.pan") { store.openChat("Use up the \(item.name.lowercased())") }.tint(Palette.indigo)
+                                Button("Cook with it", systemImage: "frying.pan") { store.openChat("Use up the \(item.name.lowercased())", from: "pantry:\(item.name)") }.tint(Palette.indigo)
                             }
                     }
                 } footer: {
@@ -36,12 +40,6 @@ struct PantryScreen: View {
                 }
                 .listRowBackground(Color.hearthCard)
 
-                Section {
-                    ForEach(Catalog.deals, id: \.key) { deal in dealRow(deal) }
-                } header: {
-                    Text("Deals this week").font(.hearthHeadline).foregroundStyle(Color.hearthInk).textCase(nil)
-                }
-                .listRowBackground(Color.hearthCard)
             }
             .scrollContentBackground(.hidden)
             .contentMargins(.horizontal, Space.xl, for: .scrollContent)
@@ -50,7 +48,7 @@ struct PantryScreen: View {
             .background(Color.hearthBackground)
             .navigationTitle("Pantry")
             .toolbar {
-                Button { adding = true } label: { Image(systemName: "plus") }
+                Button { adding = true } label: { Image(systemName: "plus").tourSpot("pantry.add") }
                     .tint(Color.hearthInk)
                     .accessibilityLabel("Add to pantry")
             }
@@ -77,23 +75,6 @@ struct PantryScreen: View {
             }
         }
         .padding(.vertical, Space.xs)
-    }
-
-    private func dealRow(_ deal: Deal) -> some View {
-        let on = store.data.clipped.contains(deal.key)
-        return HStack {
-            VStack(alignment: .leading, spacing: Space.xs) {
-                Text(deal.key.replacingOccurrences(of: "-", with: " ").capitalized).font(.hearthBody.weight(.semibold))
-                Text("\(deal.save) at \(deal.store)\(Catalog.prices[deal.key].map { ", usually \(money($0))" } ?? "")")
-                    .font(.hearthCaption)
-            }
-            .foregroundStyle(Color.hearthInk)
-            Spacer()
-            Button(on ? "Clipped" : "Clip") { store.clip(deal.key) }
-                .buttonStyle(HearthButtonStyle(kind: on ? .quiet : .secondary))
-                .disabled(on)
-                .sensoryFeedback(.success, trigger: on)
-        }
     }
 }
 

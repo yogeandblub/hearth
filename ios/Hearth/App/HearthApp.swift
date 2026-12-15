@@ -30,12 +30,15 @@ struct HearthApp: App {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @State private var tab = DebugLaunch.value("tab") ?? "today"
+    @State private var tourSpots = TourSpots()
     @State private var kitOpen = DebugLaunch.value("tab") == "kit"
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
 
     /// Picking Grandma doesn't switch tabs: it opens chat and leaves the current tab selected
     private var selection: Binding<String> {
         Binding(get: { tab }, set: { new in
-            if new == "grandma" { store.openChat() } else { tab = new }
+            if new == "grandma" { store.openChat(from: "tab:\(tab)") } else { tab = new }
         })
     }
 
@@ -53,21 +56,38 @@ struct RootView: View {
             }
         }
         .tint(.hearthAction)
+        .environment(tourSpots)
+        // Grandma's welcome tour, over the tabs, after the first onboarding
+        .overlay {
+            if let step = store.data.tourStep, store.profile != nil {
+                TourOverlay(tab: $tab, step: step).environment(tourSpots).transition(.opacity)
+            }
+        }
         .sheet(isPresented: $store.chatOpen) { ChatScreen().presentationDetents([.medium, .large]) }
         .fullScreenCover(isPresented: .constant(store.profile == nil)) {
-            OnboardingScreen(onFinish: {
-                tab = "today"
-                store.openChat() // Grandma says hello and asks her first question
-            })
+            OnboardingScreen(onFinish: { tab = "today" }) // then Grandma's tour (`tourStep`) takes over
             .environment(store)
         }
         #if DEBUG
         // The component gallery for design review, off the tab bar: launch with `-tab kit`
         .fullScreenCover(isPresented: $kitOpen) { KitScreen().environment(store) }
         #endif
+        // Coming back after a long time away: a fresh chat (Grandma keeps what she learned)
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { store.startFreshChatIfIdle(); GrandmaIcon.installAnimatedFace() }
+        }
+        // Her blinking face goes into the tab button once the tab bar has laid out (and again if it's rebuilt)
+        .task { try? await Task.sleep(for: .milliseconds(400)); GrandmaIcon.installAnimatedFace() }
+        .onChange(of: tab) { GrandmaIcon.installAnimatedFace() }
+        .onChange(of: colorScheme) { Task { try? await Task.sleep(for: .milliseconds(300)); GrandmaIcon.installAnimatedFace() } }
         .onAppear {
-            if DebugLaunch.value("tab") == "chat" { store.openChat() }
-            if DebugLaunch.flag("sample"), store.profile == nil { store.finishOnboarding(Catalog.sampleProfile) }
+            #if DEBUG
+            if DebugLaunch.flag("reset") { store.reset() } // `-reset YES`: launch as a brand-new install
+            #endif
+            if let n = DebugLaunch.value("tour").flatMap(Int.init) { store.setTourStep(n - 1) } // `-tour <n>`: Grandma's tour at stop n
+            if DebugLaunch.flag("afterTour") { store.afterTour() } // what Grandma asks once the tour ends
+            if DebugLaunch.value("tab") == "chat" { store.openChat(DebugLaunch.value("draft") ?? "", from: DebugLaunch.value("chatFrom") ?? "tab:today") } // `-draft "<text>"` prefills the field
+            if DebugLaunch.flag("sample"), store.profile == nil { store.finishOnboarding(Catalog.sampleProfile, pantry: Catalog.samplePantry()) }
             if DebugLaunch.flag("stickers") { store.debugSetProgress(Achievements.sample) }
             if DebugLaunch.flag("sampleCalendar"), store.data.calendar == nil {
                 store.syncCalendar(CalendarSync(source: .sample, blocks: GoogleCalendar.sampleBusy(), syncedAt: .now))
@@ -76,15 +96,22 @@ struct RootView: View {
     }
 }
 
-/// Grandma drawn in full colour for the tab bar. Tab bars tint template images, so she is rendered
-/// once to a bitmap and marked "always original" to keep her magenta face and indigo hat.
+/// Grandma's icon for the tab bar, from the designer's SVG (`GrandmaIcon` in the asset catalog). Tab bars
+/// tint template images, so it's drawn once at tab-icon size and marked "always original" to keep its colours.
 @MainActor
 enum GrandmaIcon {
     static let image: UIImage = {
-        let r = ImageRenderer(content: GrandmaView(isIdle: false).frame(width: 28, height: 30))
-        r.scale = 3
-        return (r.uiImage ?? UIImage()).withRenderingMode(.alwaysOriginal)
+        guard let svg = UIImage(named: "GrandmaIcon") else { return UIImage() }
+        let size = CGSize(width: 30, height: 30)
+        return UIGraphicsImageRenderer(size: size).image { _ in svg.draw(in: CGRect(origin: .zero, size: size)) }
+            .withRenderingMode(.alwaysOriginal)
     }()
+
+    /// Where Grandma's tab button is on screen (see `buttonView()`), or nil if it can't be found
+    static func buttonFrame() -> CGRect? {
+        guard let v = buttonView(), let window = v.window else { return nil }
+        return v.convert(v.bounds, to: window)
+    }
 }
 
 /// Debug-only launch switches for simulator screenshots, e.g. `-tab plan`, `-sample YES`, `-kitchen YES`

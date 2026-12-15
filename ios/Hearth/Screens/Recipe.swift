@@ -35,7 +35,7 @@ struct RecipeScreen: View {
             }
 
             if !reasons.isEmpty {
-                CardSurface(fill: .blush) {
+                Group {
                     VStack(alignment: .leading, spacing: Space.m) {
                         HStack(spacing: Space.m) {
                             GrandmaView(isIdle: false).frame(width: 32)
@@ -50,7 +50,7 @@ struct RecipeScreen: View {
             }
 
             SectionTitle(text: "Ingredients")
-            CardSurface {
+            Group {
                 VStack(alignment: .leading, spacing: Space.m) {
                     if !cov.missing.isEmpty {
                         Text("Missing (\(cov.missing.count))").font(.hearthCaption)

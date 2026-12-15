@@ -66,7 +66,7 @@ struct KitScreen: View {
                                 Button("Not now") {}.buttonStyle(.hearthQuiet)
                             }
                             Button("Add 4 items to the list") {}.buttonStyle(.hearth(.primary, fullWidth: true))
-                            HStack { IconButton(systemImage: "arrow.triangle.2.circlepath", label: "Swap"); IconButton(systemImage: "square.and.arrow.up", label: "Share") }
+                            HStack { IconButton(systemImage: "arrow.up.arrow.down", label: "Swap"); IconButton(systemImage: "square.and.arrow.up", label: "Share") }
                         }
                     }
                     section("Chips") {
@@ -78,7 +78,7 @@ struct KitScreen: View {
                     }
                     section("Week") { WeekStrip(selected: $day, today: 0, busy: [1, 3]) }
                     if let pasta = Catalog.recipe("lemony-pasta"), let planner = store.planner {
-                        section("Tonight") { TonightCard(recipe: pasta, title: "Tonight", coverage: planner.coverage(pasta), photo: .web(KitSamples.pasta)) }
+                        section("Tonight") { TonightCard(recipe: pasta, title: "Tonight", photo: .web(KitSamples.pasta)) }
                     }
                     section("Photos") {
                         HStack(spacing: 10) {
@@ -94,6 +94,16 @@ struct KitScreen: View {
                                 ForEach(Catalog.recipes.prefix(4), id: \.id) { r in MealRow(recipe: r, slot: .dinner) }
                             }
                         }
+                    }
+                    section("Coupons") {
+                        HStack(spacing: Space.m) {
+                            ForEach(["salmon", "berries", "limes", "tomatoes", "yogurt", "honey", "bread"], id: \.self) { k in
+                                ProductIcon(kind: CouponLook.of(k).icon).frame(width: 40, height: 40)
+                            }
+                        }
+                        CouponTicket(dealKey: "salmon", deal: "$4.00 off", store: "Market Basket")
+                        CouponTicket(dealKey: "chickpeas", deal: "Buy one get one", store: "Market Basket")
+                        CouponTicket(dealKey: "limes", deal: "5 for $2", store: "Stop & Shop")
                     }
                     section("Budget") { BudgetMeter(spent: 82, budget: 120) }
                     section("List") {
@@ -137,7 +147,7 @@ struct KitScreen: View {
 
     private func photoState(_ label: String, _ source: PhotoSource) -> some View {
         VStack(spacing: 8) {
-            FoodArt(source: source, color: .sunTint, symbol: "fork.knife").frame(width: 96, height: 84)
+            FoodArt(source: source, color: .sunTint, symbol: "fork.knife", size: 84)
             Text(label).font(.hearthCaption).foregroundStyle(Color.hearthInk)
         }
         .frame(maxWidth: .infinity)

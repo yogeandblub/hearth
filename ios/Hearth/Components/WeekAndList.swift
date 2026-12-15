@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Monday to Sunday. The selected day is filled indigo, today is lilac, busy nights get a tangerine bolt.
+/// Monday to Sunday. The selected day is filled indigo, today is lilac, busy nights have deep tangerine letters.
 struct WeekStrip: View {
     @Binding var selected: Int
     var today = 0
@@ -12,18 +12,12 @@ struct WeekStrip: View {
         HStack(spacing: 0) {
             ForEach(0..<7, id: \.self) { d in
                 Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { selected = d } } label: {
-                    VStack(spacing: Space.s) {
-                        Text(days[d])
-                            .font(.hearthHeadline)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(selected == d ? Color.hearthAction : (d == today ? Color.lilac : .clear)))
-                            .foregroundStyle(selected == d ? Color.hearthOnAction : Color.hearthInk)
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(Palette.tangerine)
-                            .opacity(busy.contains(d) ? 1 : 0)
-                    }
-                    .frame(maxWidth: .infinity)
+                    Text(days[d])
+                        .font(.hearthHeadline.weight(busy.contains(d) ? .heavy : .semibold))
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(selected == d ? Color.hearthAction : (d == today ? Color.lilac : .clear)))
+                        .foregroundStyle(selected == d ? Color.hearthOnAction : busy.contains(d) ? Color.hearthBusy : Color.hearthInk)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(names[d] + (busy.contains(d) ? ", busy night" : ""))
@@ -63,7 +57,7 @@ struct GroceryRow: View {
     }
 }
 
-/// Chat bubbles: Grandma on blush (her tint) at the left, you on indigo at the right
+/// Chat bubbles: Grandma on a white card at the left (her face marks her), you on indigo at the right
 struct ChatBubble: View {
     /// Grandma's face beside her bubbles; action cards indent to line up with the bubble
     static let avatar: CGFloat = 30
@@ -80,7 +74,8 @@ struct ChatBubble: View {
                     UnevenRoundedRectangle(
                         topLeadingRadius: 22, bottomLeadingRadius: fromGrandma ? 6 : 22,
                         bottomTrailingRadius: fromGrandma ? 22 : 6, topTrailingRadius: 22, style: .continuous)
-                    .fill(fromGrandma ? Color.blush : Color.hearthAction))
+                    .fill(fromGrandma ? Color.hearthCard : Color.hearthAction)
+                    .shadow(color: Palette.indigo.opacity(fromGrandma ? 0.08 : 0), radius: 6, y: 2))
                 .foregroundStyle(fromGrandma ? Color.hearthInk : Color.hearthOnAction)
             if fromGrandma { Spacer(minLength: 48) }
         }

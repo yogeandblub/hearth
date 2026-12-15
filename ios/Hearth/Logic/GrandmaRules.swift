@@ -4,10 +4,62 @@ import Foundation
 /// the same action cards, built from the same planning logic, so the chat works offline too.
 @MainActor
 enum GrandmaRules {
-    static let suggestions = [
-        "What's for dinner tonight?", "Swap Thursday dinner", "Use up the spinach", "Something quick",
-        "What do I still need to buy?", "Approve next week", "I love lemon and pasta", "No mushrooms, please",
-    ]
+    /// Grandma's hello for where the chat was opened, and the chips that answer it
+    static func hello(for context: String?) -> String {
+        switch page(context) {
+        case "plan": "Hello, dear. Want to change anything in the plan?"
+        case "list": "Hello, dear. Anything I can help with for the shopping?"
+        case "pantry": "Hello, dear. What shall we do with what's in the kitchen?"
+        default: "Hello, dear. What can I help you with?"
+        }
+    }
+
+    static func starters(for context: String?) -> [String] {
+        switch page(context) {
+        case "plan": ["Swap a meal this week", "Quicker meals on busy nights", "More vegetarian dinners", "Plan next week"]
+        case "list": ["What do I still need to buy?", "Any more coupons?", "I'd rather not buy something", "Keep it under budget"]
+        case "pantry": ["Use up what's spoiling", "What can I cook with what I have?", "I just did a big shop"]
+        default: ["What's for dinner tonight?", "Something quick tonight", "Use up what's spoiling", "Swap a meal this week", "What do I still need to buy?"]
+        }
+    }
+
+    /// "tab:list" and "list:Salmon fillets" are both the List
+    private static func page(_ context: String?) -> String {
+        guard let context else { return "today" }
+        let parts = context.split(separator: ":", maxSplits: 1).map(String.init)
+        return parts.first == "tab" ? (parts.count > 1 ? parts[1] : "today") : (parts.first ?? "today")
+    }
+
+    /**
+     * Chips for when the model didn't suggest any (or the chat is offline): read what Grandma just said
+     * and offer answers to it. Her question decides the chips, so they always fit what she asked.
+     */
+    static func replies(to said: String) -> [String] {
+        topicReplies(to: said) ?? generalReplies(to: said)
+    }
+
+    /// Answers for a question on a known topic (allergies, kids, budget, time, dislikes, favourites), or nil
+    static func topicReplies(to said: String) -> [String]? {
+        let t = said.lowercased()
+        guard t.contains("?") else { return nil }
+        if has(t, #"(allerg)"#) { return ["No allergies", "Nuts", "Dairy", "Shellfish"] }
+        if has(t, #"(kid|child|picky|little one|toddler)"#) { return ["Two kids", "One picky eater", "Just adults"] }
+        if has(t, #"(budget|spend|how much do you)"#) { return ["About $80 a week", "About $120 a week", "Not sure yet"] }
+        if has(t, #"(how long|how much time|weeknight)"#) { return ["20 minutes", "Half an hour", "An hour is fine"] }
+        if has(t, #"(avoid|don't like|dislike|won't eat)"#) { return ["No mushrooms", "No spicy food", "Nothing, we eat it all"] }
+        if has(t, #"(favou?rite|love to eat|like to eat|what do you like|cuisine)"#) { return ["Pasta and lemon", "Anything Mexican", "Lots of vegetables"] }
+        return nil
+    }
+
+    private static func generalReplies(to said: String) -> [String] {
+        let t = said.lowercased()
+        let asked = t.contains("?")
+        // A yes or no offer: "Shall I…", "Want me to…", "Would you like…"
+        let offer = has(t, #"(shall i|should i|want me to|would you like|do you want|can i |sound good|ok\?|okay\?)"#)
+        if offer { return ["Yes, please", "Not now"] }
+        if asked { return ["Yes", "No", "Tell me more"] }
+        return ["Thank you", "Something else"]
+    }
 
     private static func has(_ t: String, _ pattern: String) -> Bool { t.range(of: pattern, options: .regularExpression) != nil }
 
@@ -23,7 +75,7 @@ enum GrandmaRules {
     }
 
     private static func findSlot(_ t: String) -> Slot {
-        has(t, "breakfast|morning") ? .breakfast : has(t, "lunch") ? .lunch : .dinner
+        has(t, "breakfast|morning") ? .breakfast : has(t, "lunch") ? .lunch : has(t, "snack") ? .snack : .dinner
     }
 
     private static func when(_ w: Week, _ d: Int) -> String {

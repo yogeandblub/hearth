@@ -25,6 +25,11 @@ struct KitchenProgress: Codable, Equatable {
     var counts: [Achievement.Counter: Int] = [:]
     var earned: [String: Date] = [:]
     var featured: [String] = []
+    // Monthly sheets (`MonthlySheets`); optional so older saves load
+    var monthly: [String: [String: Int]]? = nil // "2026-12" → counter raw value → count
+    var sheetEarned: [String: Date]? = nil      // "2026-12:plan" → when
+    var unlockedSecrets: [String]? = nil        // Grandma's secret recipes bought with points
+    var pastSeeded: Bool? = nil                 // prototype: sample past sheets added once
 
     static let maxFeatured = 5
 
@@ -42,6 +47,7 @@ struct KitchenProgress: Codable, Equatable {
     @discardableResult
     mutating func bump(_ c: Achievement.Counter, by n: Int = 1) -> [Achievement] {
         counts[c, default: 0] += n
+        bumpMonthly(c, by: n)
         let fresh = Achievements.all.filter { $0.counter == c && earned[$0.id] == nil && count(c) >= $0.goal }
         for a in fresh { earned[a.id] = .now }
         return fresh
@@ -87,7 +93,7 @@ enum Achievements {
                     art: StickerArt(shape: .tag, fill: .sky, ring: .white, ink: .white, symbol: "refrigerator.fill", arc: "STOCKED UP", code: "4409", barcode: true)),
         Achievement(id: "busy-night-hero", title: "Busy Night Hero", how: "Connect your calendar so Grandma can plan around busy nights",
                     counter: .calendarLinked, goal: 1,
-                    art: StickerArt(shape: .round, fill: .tangerine, ring: .banana, ink: .white, symbol: "bolt.fill", arc: "BUSY NIGHT HERO", code: "5-8 PM")),
+                    art: StickerArt(shape: .round, fill: .tangerine, ring: .banana, ink: .white, symbol: "clock.fill", arc: "BUSY NIGHT HERO", code: "5-8 PM")),
         Achievement(id: "full-basket", title: "Full Basket", how: "Check off twenty-five things on your list",
                     counter: .basketed, goal: 25,
                     art: StickerArt(shape: .oval, fill: .leaf, ring: .white, ink: .white, symbol: "basket.fill", arc: "FULL BASKET", code: "25 ITEMS", barcode: true)),

@@ -24,6 +24,7 @@ enum Palette {
     static let sun = Color(hex: 0xFFC83D)        // deals, savings, celebration
     static let mint = Color(hex: 0x1FB386)       // already at home, done, approved
     static let tangerine = Color(hex: 0xFF7A45)  // use soon, busy night
+    static let tangerineDeep = Color(hex: 0xC2410C) // tangerine as text: busy day letters (4.9:1 on mist)
 
     // Pages
     static let mist = Color(hex: 0xF2F4F9)       // cool page colour (indigo on it is 9.7:1)
@@ -39,6 +40,8 @@ extension Color {
     /// Main buttons and selection. In dark mode indigo would vanish into the page, so it flips to mist.
     static let hearthAction = Color(light: Palette.indigo, dark: Palette.mist)
     static let hearthOnAction = Color(light: .white, dark: Palette.indigo)
+    /// Text for busy days in the week strips
+    static let hearthBusy = Color(light: Palette.tangerineDeep, dark: Palette.tangerine)
     static let hearthLine = Color(light: Palette.indigo.opacity(0.12), dark: Color.white.opacity(0.12))
 
     // Tints for chips and quiet surfaces

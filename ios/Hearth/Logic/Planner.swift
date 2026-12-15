@@ -28,7 +28,7 @@ struct Planner {
     enum ReasonKind: String { case expiring, busy, taste, similar, deal, pantry
         var symbol: String {
             switch self {
-            case .expiring: "leaf.fill"; case .busy: "bolt.fill"; case .taste, .similar: "heart.fill"
+            case .expiring: "leaf.fill"; case .busy: "clock.fill"; case .taste, .similar: "heart.fill"
             case .deal: "tag.fill"; case .pantry: "checkmark.circle.fill"
             }
         }
@@ -36,8 +36,10 @@ struct Planner {
     struct Reason: Hashable { let kind: ReasonKind; let text: String }
 
     /// Recipes the household said never to plan, by tag or ingredient
+    /// Dislikes and allergies alike; an allergy rules out its whole family of ingredients
     func avoided(_ r: Recipe) -> Bool {
-        r.tags.contains { profile.avoid.contains($0) } || r.ingredients.contains { profile.avoid.contains($0.key) }
+        let blocked = Set(profile.avoid).union(Allergies.blocked(profile.allergies ?? [])).union(Diets.blocked(profile.diet))
+        return r.tags.contains { blocked.contains($0) } || r.ingredients.contains { blocked.contains($0.key) }
     }
 
     /**
@@ -99,8 +101,9 @@ struct Planner {
     static func fits(_ r: Recipe, _ slot: Slot) -> Bool {
         switch slot {
         case .breakfast: r.tags.contains("breakfast")
-        case .lunch: r.tags.contains("lunch") || (r.minutes <= 15 && !r.tags.contains("breakfast"))
-        case .dinner: !r.tags.contains("breakfast") && !r.tags.contains("lunch")
+        case .lunch: r.tags.contains("lunch") || (r.minutes <= 15 && !r.tags.contains("breakfast") && !r.tags.contains("snack"))
+        case .snack: r.tags.contains("snack")
+        case .dinner: !r.tags.contains("breakfast") && !r.tags.contains("lunch") && !r.tags.contains("snack")
         }
     }
 
@@ -115,7 +118,7 @@ struct Planner {
     /// Right kind of meal, nothing avoided, quick enough on busy nights
     private func candidates(_ slot: Slot, _ week: Week, _ day: Int) -> [Recipe] {
         let busy = slot == .dinner && household.busy[week, default: []].contains(day)
-        return Catalog.recipes.filter { Planner.fits($0, slot) && !avoided($0) && (!busy || $0.minutes <= profile.busyMinutes) }
+        return Catalog.recipes.map(Catalog.adapted).filter { Planner.fits($0, slot) && !avoided($0) && (!busy || $0.minutes <= profile.busyMinutes) }
     }
 
     /// Other recipes Grandma would put in this slot, best first
@@ -130,33 +133,82 @@ struct Planner {
 
     /**
      * Drafts a week. Days before fromDay are copied from keep (meals already eaten stay as they were).
-     * Dinners don't repeat within a week; breakfasts and lunches may repeat twice.
+     * Dinners don't repeat within a week; breakfasts, lunches and snacks may repeat twice. When allergies leave too
+     * few dishes, the least-used one repeats rather than leaving a meal empty.
+     */
+    /// How many times a dish may appear in a week before the slot is left for the household to fill
+    static let maxRepeats: [Slot: Int] = [.breakfast: 3, .lunch: 2, .snack: 3, .dinner: 2]
+
+    /**
+     * Drafts a week. Grandma prefers what fits best (reasons, what's at home), then keeps an eye on the
+     * budget: a dish whose new groceries would take the week past it loses out to one that doesn't, but
+     * groceries never land exactly on budget, so a little over or under is fine. A dish appears at most
+     * `maxRepeats` times; when the recipe book runs out of dishes that fit (a strict diet, allergies), the
+     * slot stays empty rather than the same dish every night (see `shortfall`). On a busy night with
+     * nothing quick enough, the quickest dish that fits is used.
      */
     func draftWeek(_ week: Week, fromDay: Int = 0, keep: WeekPlan = []) -> WeekPlan {
         var used: [String: Int] = [:]
         var days: WeekPlan = []
+        var buying: [String: Double] = [:] // ingredient key → price, for the budget
+        let budget = Double(profile.budget)
+        func newCost(_ r: Recipe) -> Double {
+            coverage(r).missing.filter { buying[$0.ingredient.key] == nil }
+                .reduce(0) { $0 + (Catalog.prices[$1.ingredient.key] ?? 3) - ($1.deal?.amount ?? 0) }
+        }
+        func buy(_ r: Recipe) { for m in coverage(r).missing { buying[m.ingredient.key] = (Catalog.prices[m.ingredient.key] ?? 3) - (m.deal?.amount ?? 0) } }
         for day in 0..<7 {
             if day < fromDay, day < keep.count {
                 days.append(keep[day])
-                keep[day].forEach { used[$0.recipeId, default: 0] += 1 }
+                for m in keep[day] {
+                    used[m.recipeId, default: 0] += 1
+                    if let r = Catalog.recipe(m.recipeId) { buy(r) }
+                }
                 continue
             }
             var meals: [PlannedMeal] = []
             for slot in Slot.allCases where profile.meals.contains(slot) {
-                let limit = slot == .dinner ? 1 : 2
+                let cap = Self.maxRepeats[slot] ?? 2
+                let soft = slot == .dinner ? 1 : 2
                 // Rotate ties by day so the week doesn't feel repetitive
                 let tie = { (r: Recipe) in (r.minutes + day * 7) % 13 }
-                let best = candidates(slot, week, day)
-                    .filter { used[$0.id, default: 0] < limit }
-                    .map { score($0, week, day) }
-                    .min { $0.score != $1.score ? $0.score > $1.score : tie($0.recipe) < tie($1.recipe) }
-                guard let best else { continue }
-                meals.append(PlannedMeal(slot: slot, recipeId: best.recipe.id))
-                used[best.recipe.id, default: 0] += 1
+                var all = candidates(slot, week, day)
+                if all.isEmpty, slot == .dinner, household.busy[week, default: []].contains(day) {
+                    // Nothing quick enough on a busy night: the quickest dish that fits beats no dinner
+                    let any = Catalog.recipes.map(Catalog.adapted).filter { Planner.fits($0, slot) && !avoided($0) }
+                    if let quickest = any.map(\.minutes).min() { all = any.filter { $0.minutes == quickest } }
+                }
+                let allowed = all.filter { used[$0.id, default: 0] < cap }
+                let fresh = allowed.filter { used[$0.id, default: 0] < soft }
+                let spent = buying.values.reduce(0, +)
+                let best = (fresh.isEmpty ? allowed : fresh)
+                    .map { (scored: score($0, week, day), over: spent + newCost($0) > budget) }
+                    .min { a, b in
+                        if a.over != b.over { return !a.over } // within budget first
+                        if a.scored.score != b.scored.score { return a.scored.score > b.scored.score }
+                        return (used[a.scored.recipe.id, default: 0], tie(a.scored.recipe)) < (used[b.scored.recipe.id, default: 0], tie(b.scored.recipe))
+                    }
+                guard let best else { continue } // the book has run out of dishes for this slot
+                meals.append(PlannedMeal(slot: slot, recipeId: best.scored.recipe.id))
+                used[best.scored.recipe.id, default: 0] += 1
+                buy(best.scored.recipe)
             }
             days.append(meals)
         }
         return days
+    }
+
+    /// Meals the household asked for that the draft couldn't fill (from `fromDay` on)
+    func shortfall(_ plan: WeekPlan, fromDay: Int = 0) -> Int {
+        plan.enumerated().filter { $0.offset >= fromDay }.reduce(0) { n, day in
+            n + profile.meals.filter { slot in !day.element.contains { $0.slot == slot } }.count
+        }
+    }
+
+    /// Groceries for a week against the budget: the cost, and how far over (+) or under (−)
+    func budgetCheck(_ plan: WeekPlan, fromDay: Int = 0) -> (cost: Double, difference: Double) {
+        let cost = weekGroceries(plan, fromDay: fromDay).cost
+        return (cost, cost - Double(profile.budget))
     }
 
     // MARK: Groceries

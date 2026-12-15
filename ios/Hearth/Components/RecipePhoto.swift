@@ -7,6 +7,8 @@ enum PhotoSource: Equatable {
     case mine(Data)
     /// The photo that came with a recipe found on the internet
     case web(URL)
+    /// The sample photo shipped with the app (`Assets.xcassets/Recipes/recipe-<id>`)
+    case bundled(String)
     /// No photo yet: show the illustration
     case none
 }
@@ -27,7 +29,7 @@ struct RecipePlaceholder: View {
 
 /**
  * A recipe picture that fills whatever frame it's given. It never clips itself: callers choose the
- * shape (Grandma's cloud for thumbnails, a rounded rectangle for big photos). Food is never tilted.
+ * shape (`RecipeThumb` for small ones, a rounded rectangle for big photos). Food is never tilted.
  */
 struct RecipePhoto: View {
     var source: PhotoSource
@@ -46,6 +48,8 @@ struct RecipePhoto: View {
                     default: placeholder.overlay(alignment: .bottomTrailing) { ProgressView().padding(Space.m) }
                     }
                 }
+            case .bundled(let name):
+                photo(Image(name))
             case .none:
                 placeholder
             }
@@ -59,13 +63,27 @@ struct RecipePhoto: View {
     }
 }
 
-/// A small thumbnail in Grandma's cloud shape
+/// A small recipe thumbnail: a rounded box the photo fills edge to edge. `RecipePhoto` scales to fill and
+/// crops, so a box wider or taller than the photo enlarges it instead of leaving bars at the sides.
+struct RecipeThumb: View {
+    var source: PhotoSource = .none
+    var placeholder = RecipePlaceholder()
+    var size: CGFloat = 56
+    var body: some View {
+        RecipePhoto(source: source, placeholder: placeholder)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.innerRadius, style: .continuous))
+    }
+}
+
+/// A small thumbnail with a chosen placeholder colour and symbol
 struct FoodArt: View {
     var source: PhotoSource = .none
     var color: Color = Palette.sun
     var symbol = "fork.knife"
+    var size: CGFloat = 56
     var body: some View {
-        RecipePhoto(source: source, placeholder: RecipePlaceholder(color: color, symbol: symbol)).clipShape(Cloud())
+        RecipeThumb(source: source, placeholder: RecipePlaceholder(color: color, symbol: symbol), size: size)
     }
 }
 

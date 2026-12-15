@@ -66,6 +66,7 @@ extension Planner {
     struct ListItem: Hashable, Identifiable {
         var id: String { name }
         let name: String
+        var key: String? // the catalogue ingredient, for planned items
         var price: Double?
         var save: Double = 0
         var deal: String?
@@ -77,14 +78,21 @@ extension Planner {
 
     func groceryList(_ weeks: [Week: WeekPlan], nextApproved: Bool, manual: [String]) -> (sections: [ListSection], all: [ListItem], cost: Double, saved: Double) {
         let toItems = { (g: [Grocery]) in
-            g.map { ListItem(name: $0.name, price: $0.price, save: $0.save, deal: $0.deal, store: $0.store, dealKey: $0.save > 0 ? $0.key : nil, forMeals: $0.forMeals) }
+            g.map { ListItem(name: $0.name, key: $0.key, price: $0.price, save: $0.save, deal: $0.deal, store: $0.store, dealKey: $0.save > 0 ? $0.key : nil, forMeals: $0.forMeals) }
         }
         let thisWeek = toItems(weekGroceries(weeks[.this] ?? [], fromDay: Days.today).items)
         let nextWeek = nextApproved
             ? toItems(weekGroceries(weeks[.next] ?? []).items).filter { n in !thisWeek.contains { $0.name == n.name } }
             : []
         let planned = Set((thisWeek + nextWeek).map { $0.name.lowercased() })
-        let yours = manual.filter { !planned.contains($0.lowercased()) }.map { ListItem(name: $0) }
+        // Your own items: Grandma looks for a coupon for each one too
+        let yours = manual.filter { !planned.contains($0.lowercased()) }.map { name -> ListItem in
+            let key = Catalog.ingredientKey(matching: name)
+            let lower = name.lowercased()
+            let deal = key.flatMap(Catalog.deal) ?? Catalog.deals.first { lower.contains($0.key.replacingOccurrences(of: "-", with: " ")) }
+            return ListItem(name: name, key: key, price: deal.flatMap { Catalog.prices[$0.key] }, save: deal?.amount ?? 0,
+                            deal: deal?.save, store: deal?.store, dealKey: deal?.key)
+        }
         let sections = [
             ListSection(id: "this", title: "For this week", items: thisWeek),
             ListSection(id: "next", title: "For next week", items: nextWeek),

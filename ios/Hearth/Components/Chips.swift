@@ -18,7 +18,7 @@ enum ChipKind {
         case .useSoon: "hourglass"
         case .deal: "tag.fill"
         case .atHome: "checkmark.circle.fill"
-        case .busy: "bolt.fill"
+        case .busy: "clock.fill"
         case .neutral: nil
         }
     }
@@ -34,7 +34,7 @@ struct Chip: View {
             if let s = symbol ?? kind.defaultSymbol {
                 Image(systemName: s).font(.caption2.weight(.bold))
             }
-            Text(text).font(.hearthData).textCase(.uppercase)
+            Text(text).font(.hearthData)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

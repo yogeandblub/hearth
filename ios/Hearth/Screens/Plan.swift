@@ -11,6 +11,9 @@ struct PlanScreen: View {
     @State private var selected = DayRef(week: .this, day: Days.today)
     @State private var swapping: SwapTarget?
     @State private var calendarOpen = DebugLaunch.flag("calendar")
+    /// Grandma's swaps since Plan was last opened: marked for this visit, then forgotten
+    @State private var justChanged: [AppStore.PlanChange] = []
+    @State private var swapToast: String?
 
     struct SwapTarget: Identifiable { let week: Week; let day: Int; let slot: Slot; var id: String { "\(week)\(day)\(slot)" } }
     struct DayRef: Hashable { let week: Week; let day: Int }
@@ -28,10 +31,40 @@ struct PlanScreen: View {
                         .onChange(of: selected) { _, day in
                             withAnimation(.snappy) { proxy.scrollTo(day, anchor: .top) }
                         }
+                        .tourScroll { id in if id == "plan.today" { proxy.scrollTo(DayRef(week: .this, day: Days.today), anchor: .top) } }
+                        // First visit after Grandma swapped something: take what changed, mark it, and go to it
+                        .onAppear {
+                            guard !store.grandmaChanges.isEmpty else { return }
+                            justChanged = store.grandmaChanges
+                            store.clearGrandmaChanges()
+                            if let first = justChanged.min(by: { ($0.week == .this ? 0 : 7) + $0.day < ($1.week == .this ? 0 : 7) + $1.day }) {
+                                Task {
+                                    try? await Task.sleep(for: .milliseconds(300))
+                                    withAnimation(.snappy) { proxy.scrollTo(DayRef(week: first.week, day: first.day), anchor: .top) }
+                                    // Seen: the toast and the marks stay 3 seconds, then fade
+                                    try? await Task.sleep(for: .milliseconds(400))
+                                    withAnimation(.snappy) { swapToast = toastText(justChanged) }
+                                    try? await Task.sleep(for: .seconds(3))
+                                    withAnimation(.easeOut) { swapToast = nil; justChanged = [] }
+                                }
+                            }
+                        }
+                        .onDisappear { justChanged = []; swapToast = nil }
                     }
                 }
             }
             .background(Color.hearthBackground)
+            // Grandma's swap, said once: same mint pill as Today's "Done", just above the tab bar
+            .overlay(alignment: .bottom) {
+                if let swapToast {
+                    Label(swapToast, systemImage: "arrow.up.arrow.down").font(.hearthHeadline).foregroundStyle(Color.hearthInk)
+                        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                        .background(Capsule().fill(Color.mintTint)).softShadow(0.5)
+                        .padding(.horizontal, Metrics.gutter).padding(.bottom, Space.m)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .sensoryFeedback(.success, trigger: swapToast)
+                }
+            }
             .toolbar(.hidden, for: .navigationBar)
             .task { await store.refreshCalendar() }
             .sheet(item: $swapping) { t in SwapSheet(target: t).presentationDetents([.medium, .large]) }
@@ -71,7 +104,7 @@ struct PlanScreen: View {
                 weekStrip(.next).tag(Week.next)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 74)
+            .frame(height: 66)
         }
         .padding(.top, Space.s)
         .padding(.bottom, Space.m)
@@ -90,12 +123,12 @@ struct PlanScreen: View {
                 Button { if !past { selected = ref } } label: {
                     VStack(spacing: Space.s) {
                         Text(Days.short[d].uppercased()).font(.hearthData)
+                            .foregroundStyle(busy.contains(d) ? Color.hearthBusy : Color.hearthInk)
                         Text("\(Calendar.current.component(.day, from: Days.date(week, d)))")
                             .font(.system(.title3, weight: isToday || isSelected ? .bold : .regular))
-                            .foregroundStyle(isSelected ? Color.hearthOnAction : Color.hearthInk)
+                            .foregroundStyle(isSelected ? Color.hearthOnAction : busy.contains(d) ? Color.hearthBusy : Color.hearthInk)
                             .frame(width: 42, height: 42)
                             .background(Circle().fill(isSelected ? Color.hearthAction : isToday ? Color.lilac : .clear))
-                        Circle().fill(busy.contains(d) ? Palette.tangerine : .clear).frame(width: 5, height: 5)
                     }
                     .foregroundStyle(Color.hearthInk)
                     .opacity(past ? 0.35 : 1)
@@ -122,26 +155,45 @@ struct PlanScreen: View {
         let slots = Slot.allCases.filter { s in planner.profile.meals.contains(s) }
         LazyVStack(alignment: .leading, spacing: Space.m, pinnedViews: []) {
             if store.data.calendar == nil { connectRow }
+            // The recipe book ran out of dishes that fit (a strict diet, allergies): say so, don't repeat one dish all week
+            let short = planner.shortfall(store.plan(.this), fromDay: Days.today) + (store.data.nextApproved ? 0 : planner.shortfall(store.plan(.next)))
+            if short > 0 {
+                HStack(alignment: .top, spacing: Space.m) {
+                    GrandmaView().frame(width: 28)
+                    Text("My recipe book is short on dishes that fit your household, so \(short == 1 ? "1 meal is" : "\(short) meals are") left open rather than repeating the same dish. Tap + on an open meal, or ask me for ideas.")
+                        .font(.hearthBody).foregroundStyle(Color.hearthInk)
+                }
+                .padding(.vertical, Space.xs)
+            }
 
             sectionHeader("This week", detail: nil)
-            ForEach(Days.today..<7, id: \.self) { d in dayCard(planner, .this, d, slots) }
+            ForEach(Days.today..<7, id: \.self) { d in dayCard(planner, .this, d, slots).tourSpot(d == Days.today ? "plan.today" : nil) }
 
             let next = planner.weekGroceries(store.plan(.next))
             sectionHeader(store.data.nextApproved ? "Next week" : "Next week · draft",
                           detail: "\(next.items.count) to buy · \(money(next.cost))")
             if store.data.nextApproved {
-                Label("Approved. Your list and coupons are ready.", systemImage: "checkmark.circle.fill")
-                    .font(.hearthHeadline).foregroundStyle(Color.hearthInk)
-                    .padding(Space.l).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Color.mintTint))
+                Label { Text("Approved. Your list and coupons are ready.") } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.mint)
+                }
+                .font(.hearthHeadline).foregroundStyle(Color.hearthInk)
+                .padding(.horizontal, Space.xs)
             } else {
-                ApprovalCard(message: "I drafted next week from your answers, your busy nights, what's in the pantry and this week's deals. Swap anything you like, then approve it.",
+                ApprovalCard(message: "I drafted next week from your answers, your busy nights, what's in the pantry and this week's deals. " + budgetLine(planner) + " Swap anything you like, then approve it.",
                              approveLabel: "Approve week",
                              approve: { withAnimation(.snappy) { store.approveNext() } },
-                             dismiss: { store.openChat("For next week, ") })
+                             dismiss: { store.openChat("For next week, ", from: "plan:next-week") })
             }
             ForEach(0..<7, id: \.self) { d in dayCard(planner, .next, d, slots) }
         }
+    }
+
+    /// Stores never ring up exactly on budget: say how close it is, a little over or under
+    private func budgetLine(_ planner: Planner) -> String {
+        let (cost, diff) = planner.budgetCheck(store.plan(.next))
+        let budget = money(Double(planner.profile.budget))
+        if abs(diff) < 2 { return "Groceries come to about \(money(cost)), right on your \(budget) budget." }
+        return "Groceries come to about \(money(cost)), \(money(abs(diff))) \(diff > 0 ? "over" : "under") your \(budget) budget."
     }
 
     private func sectionHeader(_ title: String, detail: String?) -> some View {
@@ -167,7 +219,7 @@ struct PlanScreen: View {
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold))
             }
             .foregroundStyle(Color.hearthInk)
-            .padding(Space.l)
+            .padding(Metrics.cardPadding)
             .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Color.hearthCard))
             .softShadow(0.5)
         }
@@ -190,22 +242,25 @@ struct PlanScreen: View {
             }
             .foregroundStyle(Color.hearthInk)
             .frame(width: 64)
-            .padding(.top, Space.l)
+            .padding(.leading, Space.xs)
+            .padding(.top, Metrics.cardPadding)
 
             Rectangle().fill(Color.hearthLine).frame(width: 1).padding(.vertical, Space.m)
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(busyBlocks.enumerated()), id: \.offset) { _, b in
-                    row(title: "Busy", subtitle: BusyNights.describe(b, on: date), square: IconSquare(symbol: "bolt.fill", tint: .tangerineTint))
+                    row(title: "Busy", subtitle: BusyNights.describe(b, on: date), square: IconSquare(symbol: "clock.fill", tint: .tangerineTint))
                 }
                 if busyBlocks.isEmpty && toldBusy {
-                    row(title: "Busy night", subtitle: "You said \(Days.names[d])s are busy", square: IconSquare(symbol: "bolt.fill", tint: .tangerineTint))
+                    row(title: "Busy night", subtitle: "You said \(Days.names[d])s are busy", square: IconSquare(symbol: "clock.fill", tint: .tangerineTint))
                 }
                 ForEach(shownSlots, id: \.self) { slot in
                     if let m = meals.first(where: { $0.slot == slot }), let r = Catalog.recipe(m.recipeId) {
+                        let change = justChanged.first { $0.week == week && $0.day == d && $0.slot == slot && $0.to == r.id }
                         row(title: r.name, subtitle: "\(slot.rawValue) · \(r.minutes) min\(missing(planner, r))",
+                            thumb: r, swapped: change != nil,
                             link: RecipeRoute(recipeId: r.id, week: week, day: d, slot: slot),
-                            square: IconSquare(symbol: "arrow.triangle.2.circlepath", tint: tint(slot), action: {
+                            square: IconSquare(symbol: "arrow.up.arrow.down", tint: tint(slot), action: {
                                 swapping = SwapTarget(week: week, day: d, slot: slot)
                             }, label: "Swap \(slot.rawValue.lowercased())"))
                     } else {
@@ -216,8 +271,10 @@ struct PlanScreen: View {
                     }
                 }
             }
-            .padding(.leading, Space.m)
-            .padding(.trailing, Space.m)
+            // Clear of the rounded corners: the swap squares sit at the card's corners otherwise
+            .padding(.leading, Space.l)
+            .padding(.trailing, Metrics.cardPadding)
+            .padding(.vertical, Space.s)
         }
         .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Color.hearthCard))
         .overlay(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
@@ -226,12 +283,24 @@ struct PlanScreen: View {
         .id(DayRef(week: week, day: d))
     }
 
+    /// What the toast says: the swap itself when there's one, a count when there are more
+    private func toastText(_ changes: [AppStore.PlanChange]) -> String {
+        guard changes.count == 1, let c = changes.first, let to = Catalog.recipe(c.to)?.name else {
+            return "Grandma swapped \(changes.count) meals"
+        }
+        if let from = c.from.flatMap(Catalog.recipe)?.name { return "Grandma swapped \(from.lowercased()) for \(to.lowercased())" }
+        return "Grandma added \(to.lowercased())"
+    }
+
     /// A row in a day card. With a link, the text opens the recipe; the square is its own button beside it.
-    private func row(title: String, subtitle: String, faded: Bool = false, link: RecipeRoute? = nil, square: IconSquare) -> some View {
-        let text = HStack {
+    /// `thumb` puts the recipe's photo in front; `swapped` marks a meal Grandma just changed (for a few seconds)
+    private func row(title: String, subtitle: String, faded: Bool = false, thumb: Recipe? = nil, swapped: Bool = false, link: RecipeRoute? = nil, square: IconSquare) -> some View {
+        let text = HStack(spacing: Space.m) {
+            if let thumb { RecipeThumb(source: store.photo(for: thumb.id), placeholder: thumb.placeholder, size: 48) }
             VStack(alignment: .leading, spacing: Space.xs) {
-                Text(title).font(.hearthHeadline).multilineTextAlignment(.leading)
-                Text(subtitle).font(.hearthCaption)
+                if swapped { Chip(text: "Swapped", kind: .atHome, symbol: "arrow.up.arrow.down").transition(.opacity) }
+                Text(title).font(.hearthHeadline).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Text(subtitle).font(.hearthCaption).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
@@ -255,7 +324,7 @@ struct PlanScreen: View {
     }
 
     private func tint(_ slot: Slot) -> Color {
-        switch slot { case .breakfast: .sunTint; case .lunch: .mintTint; case .dinner: .lilac }
+        switch slot { case .breakfast: .sunTint; case .lunch: .mintTint; case .snack: Color.lilac.opacity(0.5); case .dinner: .lilac }
     }
 }
 
@@ -298,7 +367,7 @@ struct SwapSheet: View {
                     Text("Nothing else fits this slot right now.").font(.hearthBody).foregroundStyle(Color.hearthInk)
                 }
                 ForEach(alts, id: \.recipe.id) { a in
-                    CardSurface(padding: 16) {
+                    CardSurface {
                         VStack(alignment: .leading, spacing: Space.m) {
                             MealRow(recipe: a.recipe, photo: store.photo(for: a.recipe.id))
                             if let why = a.reasons.first {

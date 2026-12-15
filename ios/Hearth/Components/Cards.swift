@@ -17,6 +17,7 @@ extension Recipe {
     /// The illustration shown until the recipe has a photo: its own colour (from the recipe data) and a symbol for the dish
     var placeholder: RecipePlaceholder {
         let symbol = tags.contains("breakfast") ? "cup.and.saucer.fill"
+            : tags.contains("snack") ? "carrot.fill"
             : tags.contains("soup") ? "mug.fill"
             : tags.contains("salmon") ? "fish.fill"
             : tags.contains("eggs") ? "frying.pan.fill"
@@ -28,10 +29,11 @@ extension Recipe {
     }
 }
 
-/// The card container every card shares: white, softly lifted. Tinted cards (Grandma's blush) sit flat.
+/// A card: white, softly lifted. Only for things you act on (a button, a swap, an approval);
+/// information sits flat on the page. Tints are for warnings and success only.
 struct CardSurface<Content: View>: View {
     var fill: Color = .hearthCard
-    var padding: CGFloat = Metrics.gutter
+    var padding: CGFloat = Metrics.cardPadding
     @ViewBuilder var content: Content
     var body: some View {
         content
@@ -42,40 +44,53 @@ struct CardSurface<Content: View>: View {
     }
 }
 
-/// The top of Today: the next meal, photo first, in the inset-border card
+/// The top of Today: the next meal, compact. When and how long on top, the dish beside a small photo, one button.
 struct TonightCard: View {
     let recipe: Recipe
     let title: String // "Tonight", "Lunch today"
-    let coverage: Planner.Coverage
-    var useSoon = 0
     var photo: PhotoSource = .none
     var start: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.l) {
-            RecipePhoto(source: photo, placeholder: recipe.placeholder)
-                .frame(height: 200)
-                .overlay(alignment: .topLeading) {
-                    Text(title.uppercased()).font(.hearthData)
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(Capsule().fill(.white)).foregroundStyle(Palette.indigo).padding(Space.m)
+        VStack(spacing: Space.l) {
+            // Two columns: when, how long and the dish on the left; the photo fills the right at the same height
+            HStack(alignment: .top, spacing: Space.l) {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    HStack(spacing: Space.s) {
+                        label(title, symbol: "moon.stars.fill")
+                        label("\(recipe.minutes) min", symbol: "clock.fill")
+                    }
+                    Text(recipe.name)
+                        .font(.hearthTitle)
+                        .foregroundStyle(Color.hearthInk)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Start cooking", action: start).buttonStyle(.hearthPrimary)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius - 8, style: .continuous))
-            Text(recipe.name)
-                .font(.hearthHero)
-                .foregroundStyle(Color.hearthInk)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Space.s)
-            ChipRow(chips: [Chip(text: "\(recipe.minutes) min", kind: .time), Chip(text: "\(coverage.have.count) at home", kind: .atHome)]
-                + (useSoon > 0 ? [Chip(text: "\(useSoon) use soon", kind: .useSoon)] : [])
-                + (coverage.missing.isEmpty ? [] : [Chip(text: "\(coverage.missing.count) to buy", kind: .deal, symbol: "cart.fill")]))
-                .padding(.horizontal, Space.s)
-            Button("Start cooking", action: start)
-                .buttonStyle(.hearth(.primary, fullWidth: true))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                RecipePhoto(source: photo, placeholder: recipe.placeholder)
+                    .frame(width: 132)
+                    .frame(minHeight: 150, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: Metrics.innerRadius, style: .continuous))
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(Space.m)
-        .padding(.bottom, Space.s)
+        .padding(Metrics.cardPadding)
         .insetCard()
+    }
+}
+
+extension TonightCard {
+    /// Same look and font as every chip
+    fileprivate func label(_ text: String, symbol: String) -> some View {
+        HStack(spacing: Space.xs) {
+            Image(systemName: symbol).font(.caption2.weight(.bold))
+            Text(text).font(.hearthData)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Capsule().fill(Color.lilac))
+        .foregroundStyle(Color.hearthInk)
     }
 }
 
@@ -88,7 +103,7 @@ struct MealRow: View {
 
     var body: some View {
         HStack(spacing: Space.m) {
-            RecipePhoto(source: photo, placeholder: recipe.placeholder).frame(width: 72, height: 64).clipShape(Cloud())
+            RecipeThumb(source: photo, placeholder: recipe.placeholder)
             VStack(alignment: .leading, spacing: Space.s) {
                 Text(recipe.name).font(.hearthHeadline).foregroundStyle(Color.hearthInk).multilineTextAlignment(.leading)
                 ChipRow(chips: (slot.map { [Chip(text: $0.rawValue, kind: .neutral, symbol: $0.symbol)] } ?? [])
@@ -108,7 +123,7 @@ struct ApprovalCard: View {
     var dismiss: () -> Void = {}
 
     var body: some View {
-        CardSurface(fill: .blush) {
+        CardSurface {
             HStack(alignment: .top, spacing: Space.m) {
                 GrandmaView(isIdle: false).frame(width: 40)
                 VStack(alignment: .leading, spacing: Space.l) {
@@ -130,7 +145,7 @@ struct BudgetMeter: View {
     let budget: Double
 
     var body: some View {
-        CardSurface {
+        Group {
             VStack(alignment: .leading, spacing: Space.m) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(money(spent)).font(.hearthNumber).foregroundStyle(Color.hearthInk)
@@ -166,9 +181,7 @@ struct StatRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(Space.l)
-        .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Color.hearthCard))
-        .softShadow(0.5)
+        .padding(.vertical, Space.s)
         .accessibilityElement(children: .combine)
     }
 }

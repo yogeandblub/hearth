@@ -19,10 +19,34 @@ final class AppStore {
         var checked: [String] = [] // list items already in the basket
         var clipped: [String] = [] // deal keys
         var messages: [Message] = []
-        var pantry: [PantryItem] = Catalog.samplePantry()
+        var pantry: [PantryItem] = [] // starts empty: a new household has told us nothing yet
         var photos: [String: String] = [:] // recipe id -> photo file name
         var calendar: CalendarSync? // busy times from Google Calendar (or the sample), nil when not connected
         var progress: KitchenProgress? // Grandma's achievement stickers; optional so older saves still load
+        var lastChatAt: Date? // when the chat was last used; after a long gap it starts fresh
+        var onboarding: OnboardingDraft?
+        var grandmaChanges: [PlanChange]? // swaps Grandma made that Plan hasn't shown yet
+        var substitutions: [Substitution]? // stand-ins agreed in chat, kept off the grocery list
+        var chatContext: String? // where the current chat was opened from ("tab:list", "list:Salmon fillets")
+        var purchases: [Purchase]? // shops paid for (the basket checked out)
+        var stores: [GroceryStore]? // where they shop, home store first; coupons come from these
+        var proposedThisWeek: WeekPlan? // the rest of this week redrafted after the answers changed, waiting for an OK
+        var tourStep: Int? // Grandma's welcome tour: the stop she's on, nil when not touring // answers so far, so leaving mid-onboarding picks up where you were
+    }
+
+    /// A meal Grandma changed (an accepted suggestion or a chat swap), until Plan has shown it
+    struct PlanChange: Codable, Hashable {
+        let week: Week
+        let day: Int
+        let slot: Slot
+        let from: String? // the recipe it replaced, nil if the slot was empty
+        var to: String
+    }
+
+    /// Onboarding in progress: which question, and the answers given so far
+    struct OnboardingDraft: Codable {
+        var step: Int
+        var profile: Profile
     }
 
     private(set) var data: Data
@@ -32,7 +56,12 @@ final class AppStore {
 
     init() {
         data = Self.load() ?? Data()
+        Catalog.substitutions = data.substitutions ?? []
+        Catalog.shopStores = (data.stores ?? []).map(\.name)
+        Catalog.unlockedSecrets = Set(data.progress?.unlockedSecrets ?? [])
+        seedPastSheets()
         rollOverIfNewWeek()
+        startFreshChatIfIdle()
     }
 
     // MARK: Derived
@@ -51,10 +80,81 @@ final class AppStore {
     var approvals: [Approval] {
         planner?.suggestions(data.weeks, clipped: data.clipped).filter { !data.dismissed.contains($0.id) } ?? []
     }
+    /// Grandma's asks that change the plan: these live on Today
+    var planApprovals: [Approval] { approvals.filter { $0.clip == nil } }
+    // Coupons aren't asks: each sits under its grocery on the List, one tap to clip
 
     var groceries: (sections: [Planner.ListSection], all: [Planner.ListItem], cost: Double, saved: Double)? {
+        // Substitutions are already in the recipes (`Catalog.adapted`), so the list follows them by itself
         planner?.groceryList(data.weeks, nextApproved: data.nextApproved, manual: data.list)
     }
+
+    /**
+     * Grandma and the household settled on a stand-in. The recipe changes to use it (`Catalog.adapted`),
+     * so the replaced ingredient leaves the list. Already have it: it goes in the pantry, so the recipe
+     * shows it at home. Need to buy it: it joins the list like any missing ingredient.
+     */
+    func substitute(_ ingredient: String, with name: String, recipes: [String], needToBuy: Bool) {
+        var sub = Substitution(ingredient: ingredient, with: name, recipes: recipes)
+        sub.key = sub.substituteKey
+        mutate { d in
+            d.substitutions = (d.substitutions ?? []).filter { $0.ingredient != ingredient } + [sub]
+            if !needToBuy, let key = sub.key, !d.pantry.contains(where: { $0.key == key }) {
+                let expires = Catalog.shelfLife(key).map { Calendar.current.date(byAdding: .day, value: $0, to: .now)! }
+                d.pantry.append(PantryItem(key: key, name: name.capitalizedFirst, expires: expires))
+                sub.addedToList = "pantry" // remembered so Undo takes it back out
+                d.substitutions = (d.substitutions ?? []).filter { $0.ingredient != ingredient } + [sub]
+            }
+        }
+    }
+
+    func undoSubstitution(_ ingredient: String) {
+        mutate { d in
+            guard let sub = d.substitutions?.first(where: { $0.ingredient == ingredient }) else { return }
+            d.substitutions?.removeAll { $0.ingredient == ingredient }
+            if sub.addedToList == "pantry", let key = sub.key { d.pantry.removeAll { $0.key == key } }
+            else if let added = sub.addedToList { d.list.removeAll { $0 == added } }
+            if d.substitutions?.isEmpty == true { d.substitutions = nil }
+        }
+    }
+
+    // MARK: Shopping: the basket, then paying
+
+    /**
+     * Paid for what's in the basket. For the prototype this is a button on the List; a real app could
+     * read a receipt or a store order. Each item goes into the pantry with how long it keeps, so recipes
+     * show it at home and Grandma cooks what spoils first; the spend counts toward this week's budget.
+     */
+    func checkout() {
+        guard let list = groceries else { return }
+        let bought = list.all.filter { data.checked.contains($0.name) }
+        guard !bought.isEmpty else { return }
+        let saving = { (i: Planner.ListItem) in i.dealKey.map { self.data.clipped.contains($0) } == true ? i.save : 0 }
+        let total = bought.reduce(0) { $0 + max(0, ($1.price ?? 0) - saving($1)) }
+        let saved = bought.reduce(0) { $0 + saving($1) }
+        mutate { d in
+            for item in bought {
+                let key = item.key ?? Catalog.ingredientKey(matching: item.name) ?? item.name.lowercased().replacingOccurrences(of: " ", with: "-")
+                let expires = Catalog.shelfLife(key).map { Calendar.current.date(byAdding: .day, value: $0, to: .now)! }
+                d.pantry.removeAll { $0.key == key }
+                d.pantry.append(PantryItem(key: key, name: item.name, expires: expires))
+                d.checked.removeAll { $0 == item.name }
+                d.list.removeAll { $0 == item.name }
+            }
+            d.purchases = (d.purchases ?? []) + [Purchase(date: .now, items: bought.map(\.name), total: total, saved: saved)]
+            d.bump(.pantryAdded)
+        }
+    }
+
+    /// What's been paid for this week
+    var spentThisWeek: Double {
+        (data.purchases ?? []).filter { $0.date >= data.weekStart }.reduce(0) { $0 + $1.total }
+    }
+
+
+    /// Spent this week: what's been put in the basket on the List, after coupons. Nothing until you shop.
+    /// Spent toward this week's budget: what's been paid for (the basket counts once it's checked out)
+    var spent: Double { spentThisWeek }
 
     var useSoon: [PantryItem] {
         data.pantry.filter(\.useSoon).sorted { ($0.daysLeft ?? 99) < ($1.daysLeft ?? 99) }
@@ -62,30 +162,77 @@ final class AppStore {
 
     // MARK: Household
 
-    func finishOnboarding(_ profile: Profile) {
+    /// Saves onboarding answers as they're given (first run only; changing answers later isn't a draft)
+    func saveOnboardingDraft(step: Int, profile: Profile) {
+        guard data.profile == nil else { return }
+        mutate { $0.onboarding = OnboardingDraft(step: step, profile: profile) }
+    }
+
+    /// `pantry` fills the pantry too: only the debug sample household (`-sample YES`) comes with one
+    func finishOnboarding(_ profile: Profile, pantry: [PantryItem]? = nil) {
+        let firstTime = data.profile == nil // changing answers later doesn't replay the tour
+        if let pantry { data.pantry = pantry }
         let p = Planner(household: Household(profile: profile, calendar: data.calendar), pantry: pantryByKey)
         mutate { d in
             d.profile = profile
+            d.onboarding = nil
+            if firstTime { d.tourStep = 0 }
             d.weeks = [.this: p.draftWeek(.this, fromDay: Days.today, keep: d.weeks[.this] ?? []), .next: p.draftWeek(.next)]
             d.weekStart = Days.weekStart
             d.nextApproved = false
             d.dismissed = []
-            d.messages.append(Message(from: .agent, text: profile.likes.isEmpty
-                ? "Your first week is drafted from the basics. Now tell me about your cooking: what do you love to eat?"
-                : "Your week is planned. Ask me for a swap, something quick, or what to buy."))
         }
     }
 
     /// Learning about the household redrafts next week, unless it's already approved
-    func updateProfile(_ change: (inout Profile) -> Void) {
-        guard var p = data.profile else { return }
+    /// Changes the household and returns how to take it back (nil when there's no household yet)
+    @discardableResult
+    func updateProfile(_ change: (inout Profile) -> Void) -> ProfileUndo? {
+        guard let before = data.profile else { return nil }
+        var p = before
         change(&p)
-        let next = data.nextApproved ? nil : Planner(household: Household(profile: p, calendar: data.calendar), pantry: pantryByKey).draftWeek(.next)
+        defer { applyProfile(p) }
+        return ProfileUndo(before: before, after: p)
+    }
+
+    func undoProfileChange(_ undo: ProfileUndo) {
+        guard var p = data.profile else { return }
+        undo.revert(&p)
+        applyProfile(p)
+    }
+
+    /**
+     * The household changed (in chat or Change answers). Next week is redrafted unless approved. This week
+     * is never changed silently: if the rest of it would plan differently now (a new diet, an allergy, busy
+     * nights), the redraft waits on Today for an OK (`proposedThisWeek`).
+     */
+    private func applyProfile(_ p: Profile) {
+        let planner = Planner(household: Household(profile: p, calendar: data.calendar), pantry: pantryByKey)
+        let next = data.nextApproved ? nil : planner.draftWeek(.next)
+        let current = plan(.this)
+        let redraft = planner.draftWeek(.this, fromDay: Days.today, keep: current)
+        let changes = (Days.today..<7).contains { current[$0] != redraft[$0] }
+        // Only meals that no longer fit force a proposal; a taste change alone waits for next week
+        let unfit = (Days.today..<7).contains { d in current[d].contains { m in Catalog.recipe(m.recipeId).map(planner.avoided) ?? false } }
+        let mealsChanged = p.meals != data.profile?.meals || p.busyDays != data.profile?.busyDays || p.busyMinutes != data.profile?.busyMinutes
         mutate { d in
             d.profile = p
             if let next { d.weeks[.next] = next }
+            d.proposedThisWeek = changes && (unfit || mealsChanged) ? redraft : nil
         }
     }
+
+    /// The household said yes to the redrafted rest of this week
+    func acceptProposedWeek(_ accept: Bool) {
+        mutate { d in
+            if accept, let p = d.proposedThisWeek { d.weeks[.this] = p }
+            d.proposedThisWeek = nil
+        }
+    }
+
+    /// Change answers (Your kitchen): the household's answers, without onboarding, the tour or a chat message
+    @discardableResult
+    func changeAnswers(_ p: Profile) -> ProfileUndo? { updateProfile { $0 = p } }
 
     // MARK: Calendar
 
@@ -114,6 +261,33 @@ final class AppStore {
     }
 
     // MARK: Plan
+
+    /// A swap Grandma offered in chat and the household accepted: changed like any swap, and remembered
+    /// so Plan can point it out
+    func grandmaSwap(_ week: Week, _ day: Int, _ slot: Slot, _ recipeId: String) {
+        let change = planChange(Approval.Effect(week: week, day: day, slot: slot, recipeId: recipeId))
+        let updated = Self.place(plan(week), day, slot, recipeId)
+        mutate { d in d.weeks[week] = updated; Self.note(change, in: &d) }
+    }
+
+    var grandmaChanges: [PlanChange] { data.grandmaChanges ?? [] }
+    func clearGrandmaChanges() { if !grandmaChanges.isEmpty { mutate { $0.grandmaChanges = nil } } }
+
+    private func planChange(_ e: Approval.Effect) -> PlanChange {
+        PlanChange(week: e.week, day: e.day, slot: e.slot, from: plan(e.week)[e.day].first { $0.slot == e.slot }?.recipeId, to: e.recipeId)
+    }
+
+    /// One mark per meal: a second swap of the same meal keeps what it was originally
+    private static func note(_ c: PlanChange, in d: inout Data) {
+        var list = d.grandmaChanges ?? []
+        if let i = list.firstIndex(where: { $0.week == c.week && $0.day == c.day && $0.slot == c.slot }) {
+            list[i].to = c.to
+            if list[i].from == c.to { list.remove(at: i) }
+        } else if c.from != c.to {
+            list.append(c)
+        }
+        d.grandmaChanges = list.isEmpty ? nil : list
+    }
 
     func setMeal(_ week: Week, _ day: Int, _ slot: Slot, _ recipeId: String) {
         let updated = Self.place(plan(week), day, slot, recipeId)
@@ -155,10 +329,12 @@ final class AppStore {
 
     func resolve(_ a: Approval, accepted: Bool) {
         let updated = a.effect.map { e in (e.week, Self.place(plan(e.week), e.day, e.slot, e.recipeId)) }
+        let change = accepted ? a.effect.map(planChange) : nil
         mutate { d in
             if !accepted { d.dismissed.append(a.id); return }
             d.bump(.swapsAccepted)
             if let (week, plan) = updated { d.weeks[week] = plan }
+            if let change { Self.note(change, in: &d) }
             if let c = a.clip, !d.clipped.contains(c) { d.clipped.append(c) }
             d.dismissed.append(a.id)
         }
@@ -202,9 +378,15 @@ final class AppStore {
 
     // MARK: Photos
 
+    /// The household's own photo first, then the sample photo shipped with the app, else none (the illustration)
     func photo(for recipeId: String) -> PhotoSource {
-        guard let file = data.photos[recipeId], let bytes = try? Foundation.Data(contentsOf: Self.dir.appending(path: file)) else { return .none }
-        return .mine(bytes)
+        if let file = data.photos[recipeId], let bytes = try? Foundation.Data(contentsOf: Self.dir.appending(path: file)) { return .mine(bytes) }
+        // A substitution that changes what the dish is (salmon to tofu) means the sample photo would show
+        // the wrong food: fall back to the recipe's colour and symbol
+        let original = Catalog.recipes.first { $0.id == recipeId }
+        if let original, Catalog.substitutions.contains(where: { $0.covers(recipeId) && original.tags.contains($0.ingredient) }) { return .none }
+        let bundled = "recipe-\(recipeId)"
+        return UIImage(named: bundled) != nil ? .bundled(bundled) : .none
     }
     func setPhoto(_ source: PhotoSource, for recipeId: String) {
         guard case .mine(let bytes) = source else { return }
@@ -217,8 +399,71 @@ final class AppStore {
 
     // MARK: Chat
 
-    func openChat(_ draft: String = "") { chatDraft = draft; chatOpen = true }
-    func push(_ m: Message) { mutate { $0.messages.append(m); if m.from == .you { $0.bump(.chats) } } }
+    /// The chat is a conversation, not an archive: after this long away it starts over. What Grandma
+    /// learns is saved to the household profile, so she still remembers you; the old messages don't.
+    static let chatIdleReset: TimeInterval = 30 * 60
+    /// Even within one conversation, only the most recent messages are kept
+    static let chatMaxMessages = 40
+
+    func startFreshChatIfIdle(_ now: Date = .now) {
+        if let last = data.lastChatAt, now.timeIntervalSince(last) < Self.chatIdleReset { return }
+        guard !data.messages.isEmpty else { return }
+        mutate { $0.messages = []; $0.lastChatAt = nil }
+    }
+
+    func setTourStep(_ step: Int?) { mutate { $0.tourStep = step } }
+
+    /**
+     * Opens chat from somewhere in the app. Each place has its own conversation: opened from a different
+     * page (or a different item) than last time, the old messages clear and Grandma starts fresh, with a
+     * hello and chips for that page. Coming back to the same place picks up where you left off.
+     */
+    func openChat(_ draft: String = "", from context: String) {
+        if context != data.chatContext {
+            mutate { d in
+                d.messages = []
+                d.chatContext = context
+            }
+        }
+        chatDraft = draft
+        chatOpen = true
+    }
+    /// The household picked where it shops. Coupons move to those stores, and Grandma's card says it's done.
+    func setStores(_ stores: [GroceryStore]) {
+        mutate { d in
+            d.stores = stores.isEmpty ? nil : stores
+            for i in d.messages.indices {
+                d.messages[i].cards = d.messages[i].cards.map { if case .findStores = $0 { return .findStores(done: !stores.isEmpty) }; return $0 }
+            }
+        }
+    }
+
+    /**
+     * The tour is over: Grandma asks what onboarding left open. Where they shop (for coupons nearby), and,
+     * if they picked Other for their diet, what it is. Both in a fresh chat, the diet last so the chips
+     * under it answer it.
+     */
+    func afterTour() {
+        guard data.stores == nil || data.profile?.diet == "other" else { return }
+        openChat(from: "welcome")
+        if data.stores == nil {
+            push(Message(from: .agent, text: "To clip coupons for you, I need to know which grocery stores you shop at. Tap below and I'll find the ones near you. Most people stick to one, but you can pick a few if you like hunting for deals.",
+                         cards: [.findStores(done: false)], replies: []))
+        }
+        if data.profile?.diet == "other" {
+            push(Message(from: .agent, text: "You said you follow a diet. Tell me about it, so I only plan what you eat.",
+                         replies: ["Halal", "Kosher", "Gluten-free", "Low-carb"]))
+        }
+    }
+
+    func push(_ m: Message) {
+        mutate { d in
+            d.messages.append(m)
+            d.messages = Array(d.messages.suffix(Self.chatMaxMessages))
+            d.lastChatAt = .now
+            if m.from == .you { d.bump(.chats) }
+        }
+    }
     func markCardDone(_ messageId: UUID, _ index: Int) {
         mutate { d in
             guard let m = d.messages.firstIndex(where: { $0.id == messageId }), index < d.messages[m].cards.count else { return }
@@ -226,6 +471,8 @@ final class AppStore {
             case let .swap(id, w, day, slot, note, _): d.messages[m].cards[index] = .swap(recipeId: id, week: w, day: day, slot: slot, note: note, done: true)
             case .approveWeek: d.messages[m].cards[index] = .approveWeek(done: true)
             case let .listAdd(items, _): d.messages[m].cards[index] = .listAdd(items: items, done: true)
+            case let .saved(f, u, _): d.messages[m].cards[index] = .saved(facts: f, undo: u, undone: true)
+            case let .substituted(i, w, a, _): d.messages[m].cards[index] = .substituted(ingredient: i, with: w, added: a, undone: true)
             default: break
             }
         }
@@ -235,6 +482,25 @@ final class AppStore {
         if data.calendar?.source == .google { Task { await GoogleCalendar.disconnect() } }
         for file in data.photos.values { try? FileManager.default.removeItem(at: Self.dir.appending(path: file)) }
         mutate { $0 = Data() }
+        seedPastSheets()
+    }
+
+    /// Prototype: sample past monthly sheets, once per install, so the sticker book has history
+    private func seedPastSheets() {
+        guard data.progress?.pastSeeded != true else { return }
+        var p = progress
+        p.seedPastSheetsForPrototype()
+        mutate { $0.progress = p }
+    }
+
+    /// Spend points on one of Grandma's secret recipes; it joins the recipe book. False when short of points.
+    @discardableResult
+    func unlockSecret(_ id: String) -> Bool {
+        var p = progress
+        guard p.points >= MonthlySheets.secretRecipeCost, !(p.unlockedSecrets ?? []).contains(id) else { return false }
+        p.unlockedSecrets = (p.unlockedSecrets ?? []) + [id]
+        mutate { $0.progress = p }
+        return true
     }
 
     // MARK: Weeks roll over
@@ -247,10 +513,13 @@ final class AppStore {
         let pantry = pantryByKey
         mutate { d in
             d.weeks[.this] = weeksPassed == 1 ? (d.weeks[.next] ?? []) : []
+            d.proposedThisWeek = nil
             d.weeks[.next] = []
             d.weekStart = now
             d.nextApproved = false
             d.dismissed = []
+            d.grandmaChanges = nil // the days they pointed at have moved
+            d.substitutions = nil // agreed for that week's meals
             if let p = d.profile {
                 let planner = Planner(household: Household(profile: p, calendar: d.calendar), pantry: pantry)
                 if (d.weeks[.this] ?? []).isEmpty { d.weeks[.this] = planner.draftWeek(.this) }
@@ -263,7 +532,19 @@ final class AppStore {
 
     private func mutate(_ change: (inout Data) -> Void) {
         change(&data)
+        pruneSubstitutions()
+        Catalog.substitutions = data.substitutions ?? []
+        Catalog.shopStores = (data.stores ?? []).map(\.name)
+        Catalog.unlockedSecrets = Set(data.progress?.unlockedSecrets ?? [])
         save()
+    }
+
+    /// A substitution for meals that are no longer planned has nothing left to do
+    private func pruneSubstitutions() {
+        guard let subs = data.substitutions, !subs.isEmpty else { return }
+        let planned = Set([Week.this, .next].flatMap { (data.weeks[$0] ?? []).flatMap { $0 }.map(\.recipeId) })
+        let kept = subs.filter { $0.recipes.isEmpty || $0.recipes.contains(where: planned.contains) }
+        if kept.count != subs.count { data.substitutions = kept.isEmpty ? nil : kept }
     }
 
     private static var dir: URL {
