@@ -59,12 +59,70 @@ final class AppStore {
         Catalog.substitutions = data.substitutions ?? []
         Catalog.shopStores = (data.stores ?? []).map(\.name)
         Catalog.unlockedSecrets = Set(data.progress?.unlockedSecrets ?? [])
+        Catalog.people = data.profile?.people
         seedPastSheets()
         rollOverIfNewWeek()
+        redraftCopiedNextWeek()
         startFreshChatIfIdle()
     }
 
+    /// Saves from before next week looked at this week can hold an exact copy of it: draft it again, unless approved
+    private func redraftCopiedNextWeek() {
+        guard let p = data.profile, !data.nextApproved else { return }
+        let this = plan(.this), next = plan(.next)
+        guard !next.isEmpty, next.map({ $0.map(\.recipeId) }) == this.map({ $0.map(\.recipeId) }) else { return }
+        let fresh = Planner(household: Household(profile: p, calendar: data.calendar), pantry: pantryByKey).draftWeek(.next, other: this)
+        mutate { $0.weeks[.next] = fresh }
+    }
+
     // MARK: Derived
+
+    /// Something to make ahead, and which meal it's for
+    struct PrepTask: Identifiable, Hashable {
+        var id: String { "\(week)-\(day)-\(slot.rawValue)-\(recipeId)" }
+        let recipeId: String
+        let week: Week
+        let day: Int
+        let slot: Slot
+        let tonight: Bool // false: this weekend
+        let label: String // "Overnight oats for tomorrow's breakfast"
+        let task: String
+        let minutes: Int
+    }
+
+    /**
+     * What to make ahead today. In the evening before: anything that needs a night in the fridge, and on a
+     * weekday, a batch dinner for a busy tomorrow. At the weekend (Saturday and Sunday): next week's snacks
+     * that keep and the batch dinners for its busy days, so a busy evening only needs warming up.
+     */
+    var prepToday: [PrepTask] {
+        guard let h = household else { return [] }
+        let d = Days.today
+        var out: [PrepTask] = []
+        func name(_ id: String) -> String { (Catalog.recipe(id)?.name ?? id).capitalizedFirst }
+        let tomorrow: (week: Week, day: Int) = d < 6 ? (.this, d + 1) : (.next, 0)
+        for m in plan(tomorrow.week)[tomorrow.day] {
+            guard let p = Catalog.prep[m.recipeId] else { continue }
+            let busy = h.busy[tomorrow.week, default: []].contains(tomorrow.day)
+            guard p.when == .nightBefore || (busy && p.reheat != nil && d < 5) else { continue }
+            out.append(PrepTask(recipeId: m.recipeId, week: tomorrow.week, day: tomorrow.day, slot: m.slot, tonight: true,
+                                label: "\(name(m.recipeId)) for tomorrow's \(m.slot.rawValue.lowercased())", task: p.task, minutes: p.minutes))
+        }
+        if d >= 5 {
+            var seen = Set<String>()
+            for (day, meals) in plan(.next).enumerated() {
+                for m in meals {
+                    guard let p = Catalog.prep[m.recipeId], p.when == .weekend, !seen.contains(m.recipeId) else { continue }
+                    let busy = h.busy[.next, default: []].contains(day)
+                    guard m.slot == .snack || busy else { continue } // a batch dinner on a free evening is just cooked that day
+                    seen.insert(m.recipeId)
+                    out.append(PrepTask(recipeId: m.recipeId, week: .next, day: day, slot: m.slot, tonight: false,
+                                        label: "\(name(m.recipeId)) for \(Days.names[day])'s \(m.slot.rawValue.lowercased())", task: p.task, minutes: p.minutes))
+                }
+            }
+        }
+        return out
+    }
 
     var profile: Profile? { data.profile }
     var household: Household? { data.profile.map { Household(profile: $0, calendar: data.calendar) } }
@@ -177,7 +235,8 @@ final class AppStore {
             d.profile = profile
             d.onboarding = nil
             if firstTime { d.tourStep = 0 }
-            d.weeks = [.this: p.draftWeek(.this, fromDay: Days.today, keep: d.weeks[.this] ?? []), .next: p.draftWeek(.next)]
+            let this = p.draftWeek(.this, fromDay: Days.today, keep: d.weeks[.this] ?? [])
+            d.weeks = [.this: this, .next: p.draftWeek(.next, other: this)]
             d.weekStart = Days.weekStart
             d.nextApproved = false
             d.dismissed = []
@@ -208,8 +267,8 @@ final class AppStore {
      */
     private func applyProfile(_ p: Profile) {
         let planner = Planner(household: Household(profile: p, calendar: data.calendar), pantry: pantryByKey)
-        let next = data.nextApproved ? nil : planner.draftWeek(.next)
         let current = plan(.this)
+        let next = data.nextApproved ? nil : planner.draftWeek(.next, other: current)
         let redraft = planner.draftWeek(.this, fromDay: Days.today, keep: current)
         let changes = (Days.today..<7).contains { current[$0] != redraft[$0] }
         // Only meals that no longer fit force a proposal; a taste change alone waits for next week
@@ -240,7 +299,7 @@ final class AppStore {
     /// unless it's already approved; this week's busy nights surface as suggestions on Today.
     func syncCalendar(_ calendar: CalendarSync?) {
         let next = data.nextApproved ? nil : data.profile.map {
-            Planner(household: Household(profile: $0, calendar: calendar), pantry: pantryByKey).draftWeek(.next)
+            Planner(household: Household(profile: $0, calendar: calendar), pantry: pantryByKey).draftWeek(.next, other: plan(.this))
         }
         mutate { d in
             if calendar != nil && d.progress?.count(.calendarLinked) ?? 0 == 0 { d.bump(.calendarLinked) }
@@ -329,7 +388,7 @@ final class AppStore {
 
     func resolve(_ a: Approval, accepted: Bool) {
         let updated = a.effect.map { e in (e.week, Self.place(plan(e.week), e.day, e.slot, e.recipeId)) }
-        let change = accepted ? a.effect.map(planChange) : nil
+        let change = accepted ? a.effect.flatMap { $0.recipeId.isEmpty ? nil : planChange($0) } : nil // taking a meal off isn't a swap
         mutate { d in
             if !accepted { d.dismissed.append(a.id); return }
             d.bump(.swapsAccepted)
@@ -343,7 +402,7 @@ final class AppStore {
     private static func place(_ plan: WeekPlan, _ day: Int, _ slot: Slot, _ recipeId: String) -> WeekPlan {
         var plan = plan
         var meals = plan[day].filter { $0.slot != slot }
-        meals.append(PlannedMeal(slot: slot, recipeId: recipeId))
+        if !recipeId.isEmpty { meals.append(PlannedMeal(slot: slot, recipeId: recipeId)) } // empty: the meal comes off
         plan[day] = meals.sorted { Slot.allCases.firstIndex(of: $0.slot)! < Slot.allCases.firstIndex(of: $1.slot)! }
         return plan
     }
@@ -438,22 +497,12 @@ final class AppStore {
         }
     }
 
-    /**
-     * The tour is over: Grandma asks what onboarding left open. Where they shop (for coupons nearby), and,
-     * if they picked Other for their diet, what it is. Both in a fresh chat, the diet last so the chips
-     * under it answer it.
-     */
+    /// After the tour: only a diet of "Other" needs a follow-up question. Stores are asked for on the List.
     func afterTour() {
-        guard data.stores == nil || data.profile?.diet == "other" else { return }
+        guard data.profile?.diet == "other" else { return }
         openChat(from: "welcome")
-        if data.stores == nil {
-            push(Message(from: .agent, text: "To clip coupons for you, I need to know which grocery stores you shop at. Tap below and I'll find the ones near you. Most people stick to one, but you can pick a few if you like hunting for deals.",
-                         cards: [.findStores(done: false)], replies: []))
-        }
-        if data.profile?.diet == "other" {
-            push(Message(from: .agent, text: "You said you follow a diet. Tell me about it, so I only plan what you eat.",
-                         replies: ["Halal", "Kosher", "Gluten-free", "Low-carb"]))
-        }
+        push(Message(from: .agent, text: "You said you follow a diet. Tell me about it, so I only plan what you eat.",
+                     replies: ["Halal", "Kosher", "Gluten-free", "Low-carb"]))
     }
 
     func push(_ m: Message) {
@@ -487,9 +536,10 @@ final class AppStore {
 
     /// Prototype: sample past monthly sheets, once per install, so the sticker book has history
     private func seedPastSheets() {
-        guard data.progress?.pastSeeded != true else { return }
+        guard data.progress?.pastSeeded != true || data.progress?.monthBackfilled != true else { return }
         var p = progress
         p.seedPastSheetsForPrototype()
+        p.backfillThisMonth()
         mutate { $0.progress = p }
     }
 
@@ -523,7 +573,7 @@ final class AppStore {
             if let p = d.profile {
                 let planner = Planner(household: Household(profile: p, calendar: d.calendar), pantry: pantry)
                 if (d.weeks[.this] ?? []).isEmpty { d.weeks[.this] = planner.draftWeek(.this) }
-                d.weeks[.next] = planner.draftWeek(.next)
+                d.weeks[.next] = planner.draftWeek(.next, other: d.weeks[.this] ?? [])
             }
         }
     }
@@ -536,6 +586,7 @@ final class AppStore {
         Catalog.substitutions = data.substitutions ?? []
         Catalog.shopStores = (data.stores ?? []).map(\.name)
         Catalog.unlockedSecrets = Set(data.progress?.unlockedSecrets ?? [])
+        Catalog.people = data.profile?.people
         save()
     }
 

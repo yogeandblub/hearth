@@ -182,6 +182,9 @@ struct CookScreen: View {
         for sub in Catalog.substitutions where sub.covers(r.id) && Catalog.recipes.first(where: { $0.id == r.id })?.ingredients.contains(where: { $0.key == sub.ingredient }) == true {
             out.append("Made with \(sub.with.lowercased()) instead of \((Catalog.ingredientName(sub.ingredient) ?? sub.ingredient).lowercased()), as we agreed.")
         }
+        if let from = r.scaledFrom {
+            out.append("I've \(r.servings < from ? "scaled down" : "scaled up") the amounts above for \(r.servings), from the \(from) the recipe makes. The steps still give the full recipe's amounts, so go by the list.")
+        }
         for i in r.ingredients {
             if let item = store.pantryByKey[i.key], item.useSoon, let d = item.daysLeft {
                 out.append("Use the \(i.name.lowercased()) first: it \(d <= 0 ? "needs using today" : d == 1 ? "has 1 day left" : "has \(d) days left").")

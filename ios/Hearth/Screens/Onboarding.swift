@@ -12,7 +12,7 @@ struct OnboardingScreen: View {
 
     /// The allergies page only appears when "Allergies" is picked on the page before
     enum Step: Hashable {
-        case people, table, allergies, diet, meals, busy, stores
+        case people, table, allergies, diet, meals, busy, budget, cupboard, stores
         var question: String {
             switch self {
             case .people: "Who are you cooking for?"
@@ -20,7 +20,9 @@ struct OnboardingScreen: View {
             case .allergies: "Which allergies?"
             case .diet: "Do you follow a diet?"
             case .meals: "Which meals should I plan?"
-            case .busy: "Which nights are busy?"
+            case .busy: "Which days are busy?"
+            case .budget: "What's your weekly grocery budget?"
+            case .cupboard: "What's already in your cupboard?"
             case .stores: "Where do you shop?"
             }
         }
@@ -31,10 +33,14 @@ struct OnboardingScreen: View {
     @State private var planning = false
     @State private var typed = "" // "Something else" on the allergies page
     @State private var stores: [GroceryStore] = [] // saved as they're picked, like the other answers
+    @State private var cupboard: Set<String> = [] // staples at home, so the first list doesn't buy them again
+    @State private var cupboardExtras: [(key: String, name: String)] = [] // found with the cupboard search
+    @State private var cupboardSearch = ""
+    @State private var otherBudget = "" // typed when none of the amounts fits
     @FocusState private var typing: Bool
 
     private var steps: [Step] {
-        [.people, .table] + (has("allergies") ? [.allergies] : []) + [.diet, .meals, .busy, .stores]
+        [.people, .table] + (has("allergies") ? [.allergies] : []) + [.diet, .meals, .busy, .budget, .cupboard, .stores]
     }
     private var current: Step { steps[min(step, steps.count - 1)] }
     private var isLast: Bool { step >= steps.count - 1 }
@@ -49,12 +55,16 @@ struct OnboardingScreen: View {
         .onAppear {
             if let existing = store.profile { p = existing }
             else if let draft = store.data.onboarding { p = draft.profile; step = min(draft.step, steps.count - 1) }
+            if ![60, 80, 100, 120, 150, 200].contains(p.budget) { otherBudget = "\(p.budget)" }
         }
         // Every answer is saved as it's given, so closing the app mid-way picks up at the same question
         .onChange(of: p) { store.saveOnboardingDraft(step: step, profile: p) }
         .onChange(of: step) { store.saveOnboardingDraft(step: step, profile: p) }
         .onChange(of: stores) { store.setStores(stores) }
-        .task { stores = store.data.stores ?? [] }
+        .task {
+            stores = store.data.stores ?? []
+            if let typed = DebugLaunch.value("search") { cupboardSearch = typed }
+        }
     }
 
     private var questionsView: some View {
@@ -78,12 +88,8 @@ struct OnboardingScreen: View {
             HStack(spacing: Space.m) {
                 if step > 0 { Button("Back") { go(-1) }.buttonStyle(.hearthQuiet) }
                 Spacer()
-                // Nothing to tell: skip past it (and the allergies page). Gone once anything is picked.
-                if current == .table && (p.table ?? []).isEmpty {
-                    Button("Skip") { p.table = []; p.allergies = []; go(+1) }.buttonStyle(.hearthQuiet)
-                }
                 Button(isLast ? "Plan my week" : "Next") {
-                    if isLast { finish(p) } else { go(+1) }
+                    if isLast { finish(p, pantry: cupboardPantry) } else { go(+1) }
                 }
                 .buttonStyle(.hearthPrimary)
                 .disabled(current == .meals && p.meals.isEmpty)
@@ -162,6 +168,25 @@ struct OnboardingScreen: View {
                     }
                 }
             }
+        case .cupboard:
+            // Long-lasting things most kitchens keep, plus anything searched for; whatever's ticked goes in the pantry
+            VStack(alignment: .leading, spacing: Space.l) {
+            GrocerySearchField(text: $cupboardSearch, placeholder: "Search for something else",
+                               exclude: Set((Self.staples + cupboardExtras).map(\.name))) { name in
+                let key = Catalog.ingredientKey(matching: name) ?? name.lowercased().replacingOccurrences(of: " ", with: "-")
+                withAnimation(.snappy) {
+                    if !(Self.staples + cupboardExtras).contains(where: { $0.key == key }) { cupboardExtras.insert((key, name), at: 0) }
+                    cupboard.insert(key)
+                }
+            }
+            LazyVGrid(columns: grid, spacing: Space.m) {
+                ForEach(cupboardExtras + Self.staples, id: \.key) { s in
+                    choice(on: cupboard.contains(s.key), title: s.name, stretch: true) {
+                        if cupboard.contains(s.key) { cupboard.remove(s.key) } else { cupboard.insert(s.key) }
+                    }
+                }
+            }
+            }
         case .stores:
             // Optional: with none picked, Grandma asks again after the tour
             VStack(alignment: .leading, spacing: Space.xxl) {
@@ -169,14 +194,62 @@ struct OnboardingScreen: View {
                 StoreFinder(picked: $stores)
             }
         case .busy:
-            LazyVGrid(columns: grid, spacing: Space.m) {
-                ForEach(0..<7, id: \.self) { d in
-                    choice(on: p.busyDays.contains(d), title: Days.short[d], spoken: Days.names[d]) {
-                        if let i = p.busyDays.firstIndex(of: d) { p.busyDays.remove(at: i) } else { p.busyDays.append(d) }
+            // Days they know are busy every week; the calendar adds the ones that change week to week
+            VStack(alignment: .leading, spacing: Space.xxl) {
+                LazyVGrid(columns: grid, spacing: Space.m) {
+                    ForEach(0..<7, id: \.self) { d in
+                        choice(on: p.busyDays.contains(d), title: Days.short[d], spoken: Days.names[d]) {
+                            if let i = p.busyDays.firstIndex(of: d) { p.busyDays.remove(at: i) } else { p.busyDays.append(d) }
+                        }
                     }
                 }
+                CalendarCard()
+            }
+        case .budget:
+            let presets = [60, 80, 100, 120, 150, 200]
+            VStack(alignment: .leading, spacing: Space.xxl) {
+                LazyVGrid(columns: grid, spacing: Space.m) {
+                    ForEach(presets, id: \.self) { b in
+                        choice(on: p.budget == b && otherBudget.isEmpty, title: "$\(b)", number: true, spoken: "\(b) dollars a week") {
+                            p.budget = b; otherBudget = ""
+                        }
+                    }
+                }
+                HStack(spacing: Space.s) {
+                    Text("$").font(.hearthHeadline)
+                    TextField("Another amount", text: $otherBudget)
+                        .font(.hearthHeadline)
+                        .keyboardType(.numberPad)
+                        .focused($typing)
+                        .onChange(of: otherBudget) {
+                            let digits = otherBudget.filter(\.isNumber)
+                            if digits != otherBudget { otherBudget = digits }
+                            if let n = Int(digits), n > 0 { p.budget = min(n, 2000) }
+                        }
+                }
+                .padding(.horizontal, Space.l).frame(minHeight: 56)
+                .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+                    .fill(otherBudget.isEmpty ? Color.hearthCard : Color.hearthAction.opacity(0.12)))
+                .softShadow(0.6)
+                Text("Stores never ring up exactly on budget, so I'll aim for it and tell you if a week comes in a little over or under.")
+                    .font(.hearthBody)
             }
         }
+    }
+
+    /// Cupboard staples the recipe book uses, most-used first
+    static let staples: [(key: String, name: String)] = [
+        ("olive-oil", "Olive oil"), ("garlic", "Garlic"), ("onion", "Onions"), ("rice", "Rice"),
+        ("pasta", "Pasta"), ("oats", "Rolled oats"), ("honey", "Honey"), ("soy-sauce", "Soy sauce"),
+        ("tomatoes", "Canned tomatoes"), ("oregano", "Dried oregano"), ("cumin", "Ground cumin"), ("chili-powder", "Chili powder"),
+    ]
+
+    /// What's ticked on the cupboard page, added to whatever the pantry already holds; nil when nothing is ticked
+    private var cupboardPantry: [PantryItem]? {
+        guard !cupboard.isEmpty else { return nil }
+        let have = Set(store.data.pantry.map(\.key))
+        return store.data.pantry + (cupboardExtras + Self.staples).filter { cupboard.contains($0.key) && !have.contains($0.key) }
+            .map { PantryItem(key: $0.key, name: $0.name, expires: nil) }
     }
 
     private func toggleAllergy(_ id: String) {
@@ -198,7 +271,8 @@ struct OnboardingScreen: View {
         }
     }
 
-    private func choice(on: Bool, title: String, number: Bool = false, symbol: String? = nil, spoken: String? = nil, action: @escaping () -> Void) -> some View {
+    /// `stretch`: fills its grid row, so a two-line label doesn't leave its neighbour shorter
+    private func choice(on: Bool, title: String, number: Bool = false, symbol: String? = nil, spoken: String? = nil, stretch: Bool = false, action: @escaping () -> Void) -> some View {
         Button { withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { action() } } label: {
             HStack(spacing: Space.m) {
                 if let symbol { Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).frame(width: 28) }
@@ -207,6 +281,7 @@ struct OnboardingScreen: View {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22, weight: .semibold))
             }
             .padding(Space.l)
+            .frame(maxHeight: stretch ? .infinity : nil)
             .foregroundStyle(on ? Color.hearthOnAction : Color.hearthInk)
             .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).fill(on ? Color.hearthAction : Color.hearthCard))
             .softShadow(on ? 0.4 : 0.6)

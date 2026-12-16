@@ -54,6 +54,7 @@ struct StoreFinder: View {
     @State private var several = false
     @State private var searching = false
     @State private var problem: String?
+    @State private var near: String? // where the search was centred, said back so it's clear it used their location
     @State private var locator = Locator()
 
     /// Why Grandma asks, said wherever she asks
@@ -89,6 +90,7 @@ struct StoreFinder: View {
                     }
                     .tint(Color.hearthAction)
                     .onChange(of: several) { if !several, picked.count > 1 { picked = [picked[0]] } }
+                    if let near { Label("Stores near \(near)", systemImage: "location.fill").font(.hearthHeadline) }
                     Text(several ? "Pick every store you like. I'll tell you which one has the deal for each item."
                                  : "Pick the one you go to most. I'll find its coupons.")
                         .font(.hearthCaption)
@@ -152,6 +154,20 @@ struct StoreFinder: View {
         return [[p.subThoroughfare, p.thoroughfare].compactMap { $0 }.joined(separator: " "), p.locality ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
+    /// "Trader Joe’s" and "Trader Joe's #123" are one chain
+    private static func chain(_ name: String) -> String {
+        name.lowercased().replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: #"\s*#?\d+$"#, with: "", options: .regularExpression)
+            .filter { $0.isLetter || $0 == " " }.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// "Mission District, San Francisco" for where a location reading landed
+    private static func placeName(_ location: CLLocation) async -> String? {
+        guard let p = try? await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
+        let name = [p.subLocality, p.locality].compactMap { $0 }.joined(separator: ", ")
+        return name.isEmpty ? nil : name
+    }
+
     /// "0.4 mi" or "0.7 km": one unit, one decimal, never yards
     private static func distance(_ metres: Double) -> String {
         let us = Locale.current.measurementSystem == .us
@@ -166,9 +182,10 @@ struct StoreFinder: View {
         searching = true
         defer { searching = false }
         guard let here = await locator.current() else {
-            problem = "I couldn't get your location. You can type an address or town instead."
+            problem = "I couldn't get your location. Check that Hearth may use it in Settings, or type an address or town instead."
             return
         }
+        near = await Self.placeName(here) ?? "you"
         await search(near: here)
     }
 
@@ -185,6 +202,7 @@ struct StoreFinder: View {
             return
         }
         guard let location = Self.location(of: place) else { problem = "I couldn't find that place. Try a street and town, or a ZIP code."; return }
+        near = text
         await search(near: location)
     }
 
@@ -195,14 +213,16 @@ struct StoreFinder: View {
         request.pointOfInterestFilter = MKPointOfInterestFilter(including: [.foodMarket, .store])
         request.region = MKCoordinateRegion(center: here.coordinate, latitudinalMeters: 8000, longitudinalMeters: 8000)
         let items = (try? await MKLocalSearch(request: request).start().mapItems) ?? []
-        found = items.compactMap { item -> GroceryStore? in
+        let all = items.compactMap { item -> GroceryStore? in
             guard let name = item.name else { return nil }
             return GroceryStore(name: name, address: Self.street(of: item), distance: Self.location(of: item)?.distance(from: here))
         }
         .sorted { ($0.distance ?? 0) < ($1.distance ?? 0) }
-        .prefix(10).map { $0 }
+        // Each chain once, the nearest branch: people shop at "Trader Joe's", not at two of them
+        var chains = Set<String>()
+        found = all.filter { chains.insert(Self.chain($0.name)).inserted }.prefix(10).map { $0 }
         // Keep what they had picked at the top, so changing stores doesn't lose them
-        found = picked.filter { p in !found.contains(p) } + found
+        found = picked + found.filter { f in !picked.contains { Self.chain($0.name) == Self.chain(f.name) } }
         if found.isEmpty { problem = "I couldn't find grocery stores there. Try a nearby town." }
     }
 }

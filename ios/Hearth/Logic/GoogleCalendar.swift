@@ -15,7 +15,7 @@ import SwiftUI
 enum GoogleConfig {
     /// The iOS OAuth client ID from Google Cloud Console (client type "iOS", bundle ID com.yogeandblub.hearth),
     /// e.g. "1234-abcd.apps.googleusercontent.com". Public by design. Empty = only the sample calendar is offered.
-    static let clientID = ""
+    static let clientID = "156690484328-ep33hdlt6d0hf3jpdfo2trrnopihfpoa.apps.googleusercontent.com"
 
     static var isSetUp: Bool { !clientID.isEmpty }
     /// Google's redirect for iOS clients is the client ID reversed
@@ -23,10 +23,19 @@ enum GoogleConfig {
     static var redirectURI: String { redirectScheme + ":/oauth2redirect" }
 }
 
-/// A stretch of time the calendar says is taken
+/// An event on the calendar (older saves only have the times). Free events, all-day ones and those the
+/// household declined are kept to show and read, but don't make a day busy.
 struct BusyBlock: Codable, Hashable {
     var start: Date
     var end: Date
+    var title: String? = nil
+    var notes: String? = nil    // the event's description, as plain text
+    var location: String? = nil
+    var allDay: Bool? = nil
+    var free: Bool? = nil       // marked "free" in Google, or declined
+
+    /// Counts toward busy days
+    var takesTime: Bool { allDay != true && free != true }
 }
 
 /// What the calendar said at the last sync
@@ -51,7 +60,7 @@ enum CalendarError: LocalizedError {
 
 @MainActor
 enum GoogleCalendar {
-    static let scope = "https://www.googleapis.com/auth/calendar.freebusy"
+    static let scope = "https://www.googleapis.com/auth/calendar.events.readonly"
     private static var access: (token: String, expires: Date)?
 
     static var isConnected: Bool { Keychain.refreshToken != nil }
@@ -100,45 +109,107 @@ enum GoogleCalendar {
         access = nil
     }
 
-    /// Busy blocks on the primary calendar for this week and next (Monday to Monday)
+    /**
+     * Events on the primary calendar for this week and next (Monday to Monday), with their titles,
+     * descriptions and places, so Grandma can show them and plan around them (eating out, a potluck, a late
+     * practice). Repeating events come back as single occurrences. Cancelled events are dropped; free and
+     * declined ones are kept but marked, so they don't make a day busy.
+     */
     static func fetchBusy() async throws -> [BusyBlock] {
         let token = try await validToken()
-        var req = URLRequest(url: URL(string: "https://www.googleapis.com/calendar/v3/freeBusy")!)
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let iso = ISO8601DateFormatter()
-        let body: [String: Any] = [
-            "timeMin": iso.string(from: Days.date(.this, 0)),
-            "timeMax": iso.string(from: Days.date(.next, 7)),
-            "items": [["id": "primary"]],
+        var url = URLComponents(string: "https://www.googleapis.com/calendar/v3/calendars/primary/events")!
+        url.queryItems = [
+            .init(name: "timeMin", value: iso.string(from: Days.date(.this, 0))),
+            .init(name: "timeMax", value: iso.string(from: Days.date(.next, 7))),
+            .init(name: "singleEvents", value: "true"),
+            .init(name: "orderBy", value: "startTime"),
+            .init(name: "maxResults", value: "250"),
         ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        var req = URLRequest(url: url.url!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 { access = nil; throw CalendarError.signedOut }
+        if status == 403, String(decoding: data, as: UTF8.self).contains("insufficient") {
+            // Connected before Hearth read events (free/busy only): it needs the new permission
+            access = nil
+            Keychain.refreshToken = nil
+            throw CalendarError.signedOut
+        }
         guard status == 200 else { throw CalendarError.google("Google Calendar answered \(status). Try again in a moment.") }
 
-        struct FreeBusy: Decodable {
-            struct Cal: Decodable { struct Span: Decodable { let start: String; let end: String }; let busy: [Span] }
-            let calendars: [String: Cal]
+        struct Events: Decodable {
+            struct Time: Decodable { let dateTime: String?; let date: String? }
+            struct Attendee: Decodable {
+                let isYou: Bool?
+                let responseStatus: String?
+                enum CodingKeys: String, CodingKey { case isYou = "self", responseStatus }
+            }
+            struct Item: Decodable {
+                let status: String?
+                let summary: String?
+                let description: String?
+                let location: String?
+                let start: Time?
+                let end: Time?
+                let transparency: String?
+                let eventType: String?
+                let attendees: [Attendee]?
+            }
+            let items: [Item]?
         }
-        let parsed = try JSONDecoder().decode(FreeBusy.self, from: data)
-        return (parsed.calendars["primary"]?.busy ?? []).compactMap { s in
-            guard let a = iso.date(from: s.start), let b = iso.date(from: s.end) else { return nil }
-            return BusyBlock(start: a, end: b)
+        let day = DateFormatter()
+        day.dateFormat = "yyyy-MM-dd"
+        day.timeZone = .current
+        let precise = ISO8601DateFormatter()
+        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func date(_ t: Events.Time?) -> (Date, Bool)? {
+            if let s = t?.dateTime, let d = iso.date(from: s) ?? precise.date(from: s) { return (d, false) }
+            if let s = t?.date, let d = day.date(from: s) { return (d, true) }
+            return nil
+        }
+        let parsed = try JSONDecoder().decode(Events.self, from: data)
+        return (parsed.items ?? []).compactMap { e -> BusyBlock? in
+            guard e.status != "cancelled", e.eventType != "workingLocation",
+                  let from = date(e.start), let to = date(e.end) else { return nil }
+            let (start, allDay, end) = (from.0, from.1, to.0)
+            let declined = e.attendees?.contains { $0.isYou == true && $0.responseStatus == "declined" } ?? false
+            return BusyBlock(start: start, end: end, title: e.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+                             notes: e.description.map(plainText), location: e.location, allDay: allDay,
+                             free: e.transparency == "transparent" || declined)
         }
     }
 
-    /// A made-up fortnight of commitments, for trying the flow without a Google account
+    /// Google descriptions can hold HTML: keep the words and line breaks, at most 1,000 characters
+    private static func plainText(_ html: String) -> String {
+        var t = html.replacingOccurrences(of: #"<br\s*/?>|</p>|</li>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        for (a, b) in ["&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&nbsp;": " "] { t = t.replacingOccurrences(of: a, with: b) }
+        t = t.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(t.prefix(1000))
+    }
+
+    /// A made-up fortnight of events, for trying the flow without a Google account. Some ask Grandma to do
+    /// something: a dinner out, a lunch out, a potluck to bring a dish to.
     static func sampleBusy() -> [BusyBlock] {
-        func at(_ day: Int, _ from: Int, _ to: Int) -> BusyBlock {
+        func at(_ day: Int, _ from: Int, _ to: Int, _ title: String, _ notes: String? = nil, _ place: String? = nil) -> BusyBlock {
             let d = Days.date(day < 7 ? .this : .next, day % 7)
             let cal = Calendar.current
             return BusyBlock(start: cal.date(bySettingHour: from, minute: 0, second: 0, of: d)!,
-                             end: cal.date(bySettingHour: to, minute: 0, second: 0, of: d)!)
+                             end: cal.date(bySettingHour: to, minute: 0, second: 0, of: d)!,
+                             title: title, notes: notes, location: place, allDay: false, free: false)
         }
-        return [at(0, 9, 17), at(1, 17, 19), at(3, 18, 20), at(4, 12, 13), at(8, 17, 20), at(9, 9, 10), at(11, 19, 21), at(12, 16, 18)]
+        return [
+            at(0, 9, 17, "Team offsite", "Lunch is catered.", "Downtown office"),
+            at(1, 17, 19, "Soccer practice", "Pick up Maya at 7."),
+            at(3, 19, 21, "Dinner at Sam's", "Sam's birthday. Bring a card."),
+            at(4, 12, 13, "Lunch with Priya", nil, "Tartine"),
+            at(8, 17, 20, "Parent-teacher evening"),
+            at(9, 9, 10, "Dentist"),
+            at(11, 19, 21, "Date night", "Reservation at 7:30.", "Nopa"),
+            at(12, 16, 18, "Holiday potluck", "Everyone brings a dish. We signed up for a side."),
+        ]
     }
 
     // MARK: Tokens
@@ -198,7 +269,21 @@ enum BusyNights {
         let cal = Calendar.current
         let from = cal.date(bySettingHour: 17, minute: 0, second: 0, of: day)!
         let to = cal.date(bySettingHour: 20, minute: 0, second: 0, of: day)!
-        return blocks.contains { $0.start < to && $0.end > from }
+        return blocks.contains { $0.takesTime && $0.start < to && $0.end > from }
+    }
+
+    /**
+     * A busy day: the evening is taken (no time to cook dinner), or the morning is (7 to 9 am: no time for
+     * breakfast), or meetings fill most of the working day (6 hours or more between 8 am and 6 pm, so
+     * nobody wants to cook after). Grandma then plans quick or made-ahead meals all day.
+     */
+    static func isBusyDay(_ blocks: [BusyBlock], on day: Date) -> Bool {
+        let cal = Calendar.current
+        func at(_ h: Int) -> Date { cal.date(bySettingHour: h, minute: 0, second: 0, of: day)! }
+        let blocks = blocks.filter(\.takesTime)
+        let morning = blocks.contains { $0.start < at(9) && $0.end > at(7) }
+        let worked = blocks.reduce(0.0) { sum, b in sum + max(0, min(b.end, at(18)).timeIntervalSince(max(b.start, at(8)))) }
+        return isBusyEvening(blocks, on: day) || morning || worked >= 6 * 3600
     }
 
     /// The blocks that touch one day, cut to that day
@@ -207,7 +292,7 @@ enum BusyNights {
         let start = cal.startOfDay(for: day)
         let end = cal.date(byAdding: .day, value: 1, to: start)!
         return all.filter { $0.start < end && $0.end > start }
-            .map { BusyBlock(start: max($0.start, start), end: min($0.end, end)) }
+            .map { b in var cut = b; cut.start = max(b.start, start); cut.end = min(b.end, end); return cut } // keeps title and notes
             .sorted { $0.start < $1.start }
     }
 
@@ -226,7 +311,7 @@ enum BusyNights {
         for week in [Week.this, .next] {
             for d in 0..<7 {
                 let day = Days.date(week, d)
-                if isBusyEvening(blocks(all, on: day), on: day) { out[week, default: []].append(d) }
+                if isBusyDay(blocks(all, on: day), on: day) { out[week, default: []].append(d) }
             }
         }
         return out

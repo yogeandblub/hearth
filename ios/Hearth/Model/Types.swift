@@ -31,6 +31,7 @@ struct Recipe: Identifiable, Hashable {
     let tint: UInt32 // placeholder colour until a photo exists
     let ingredients: [RecipeIngredient]
     let steps: [String]
+    var scaledFrom: Int? = nil // the servings the recipe was written for, when amounts were scaled for the household
 }
 
 /// Something in the kitchen. Expiry is a real date, so "2 days left" counts down by itself.
@@ -83,13 +84,19 @@ struct Profile: Codable, Hashable {
 struct Household {
     let profile: Profile
     let busy: [Week: [Int]]
+    /// Meals the calendar says they're eating out ("Dinner at Sam's"): never planned or bought for
+    let out: [Week: [Int: [Slot: String]]]
     init(profile: Profile, calendar: CalendarSync? = nil) {
         self.profile = profile
+        out = calendar.map { EventRead.mealsOut($0.blocks) } ?? [:]
         let fromCalendar = calendar.map { BusyNights.nights($0.blocks) } ?? [:]
         busy = Dictionary(uniqueKeysWithValues: [Week.this, .next].map { w in
             (w, Array(Set(profile.busyDays + fromCalendar[w, default: []])).sorted())
         })
     }
+
+    /// The event that has them eating this meal out, if any
+    func eatingOut(_ week: Week, _ day: Int, _ slot: Slot) -> String? { out[week]?[day]?[slot] }
 }
 
 /// Something Grandma wants to do that needs the household's OK first
@@ -160,7 +167,7 @@ struct ProfileUndo: Codable, Hashable {
         out += addedAvoid.map { "Avoids \(word($0).lowercased())" } + removedAvoid.map { "Eats \(word($0).lowercased()) again" }
         for (id, _) in ratings { if let r = Catalog.recipe(id), after.ratings[id] == 5 { out.append("Loves \(r.name.lowercased())") } }
         if busyMinutes != nil { out.append("Busy nights: \(after.busyMinutes) minutes at most") }
-        if busyDays != nil { out.append(after.busyDays.isEmpty ? "No busy nights" : "Busy on \(after.busyDays.sorted().map { Days.names[$0] }.joined(separator: ", "))") }
+        if busyDays != nil { out.append(after.busyDays.isEmpty ? "No busy days" : "Busy on \(after.busyDays.sorted().map { Days.names[$0] }.joined(separator: ", "))") }
         if budget != nil { out.append("Budget $\(after.budget) a week") }
         if people != nil { out.append("Cooking for \(after.people)") }
         if meals != nil { out.append("Planning \(after.meals.map { $0.rawValue.lowercased() }.joined(separator: ", "))") }

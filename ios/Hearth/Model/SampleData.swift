@@ -16,14 +16,43 @@ enum Catalog {
      * household picks its stores they're placed there: at a store whose name matches the chain, else spread
      * over the stores they picked (all at the one store when they shop at one).
      */
+    /// Coupons come from the household's stores, so until they pick one there are none. Stores that skip
+    /// coupons entirely are left out: with only those, there are no deals to clip either.
     static var deals: [Deal] {
-        guard !shopStores.isEmpty else { return sampleDeals }
+        guard !shopStores.isEmpty else { return [] }
+        let couponStores = shopStores.filter(runsCoupons)
+        guard !couponStores.isEmpty else { return [] }
         let chains = Array(Set(sampleDeals.map(\.store))).sorted()
         return sampleDeals.map { d in
-            let store = shopStores.first { $0.localizedCaseInsensitiveContains(d.store) }
-                ?? shopStores[(chains.firstIndex(of: d.store) ?? 0) % shopStores.count]
+            let store = couponStores.first { $0.localizedCaseInsensitiveContains(d.store) }
+                ?? couponStores[(chains.firstIndex(of: d.store) ?? 0) % couponStores.count]
             return Deal(key: d.key, store: store, save: d.save, amount: d.amount)
         }
+    }
+
+    /// Food that's made ahead, and when: the night before (overnight oats need 6 hours in the fridge) or on
+    /// the weekend before the week (snacks that keep, and pots that reheat in minutes on a busy evening).
+    struct Prep {
+        enum When { case nightBefore, weekend }
+        let when: When
+        let task: String // what to do, in Grandma's words
+        let minutes: Int
+        let reheat: Int? // a batch dish: minutes to warm it on the day
+    }
+    static let prep: [String: Prep] = [
+        "overnight-oats": Prep(when: .nightBefore, task: "Stir the oats into the milk with the honey, cover and chill. They need 6 hours.", minutes: 5, reheat: nil),
+        "apple-baked-oats": Prep(when: .nightBefore, task: "Bake it tonight; it reheats in a minute in the morning.", minutes: 40, reheat: 2),
+        "honey-oat-bites": Prep(when: .weekend, task: "Roll the honey oat bites. They keep all week in a tin.", minutes: 15, reheat: nil),
+        "roasted-chickpeas": Prep(when: .weekend, task: "Roast the chickpeas. They stay crisp for 4 days in a jar.", minutes: 25, reheat: nil),
+        "lentil-soup": Prep(when: .weekend, task: "Cook a pot of the lentil soup. It keeps 4 days in the fridge and reheats in 10 minutes.", minutes: 30, reheat: 10),
+        "bean-chili": Prep(when: .weekend, task: "Cook the chili. It's better the next day and reheats in 10 minutes.", minutes: 30, reheat: 10),
+        "chickpea-curry": Prep(when: .weekend, task: "Cook the curry and rice. They keep 3 days and reheat in 10 minutes.", minutes: 35, reheat: 10),
+    ]
+
+    /// Chains known for everyday low prices and no coupons or digital deals
+    static let noCouponChains = ["trader joe", "aldi", "lidl", "costco", "grocery outlet", "winco"]
+    static func runsCoupons(_ store: String) -> Bool {
+        !noCouponChains.contains { store.lowercased().replacingOccurrences(of: "’", with: "'").contains($0) }
     }
 
     static let sampleDeals: [Deal] = [
@@ -278,7 +307,9 @@ enum Catalog {
 
     /// A recipe with the household's substitutions made: the ingredient swapped, and the name and steps
     /// rewritten ("Miso-glazed tofu and rice", "brush the glaze over the tofu")
-    static func adapted(_ r: Recipe) -> Recipe {
+    static func adapted(_ r: Recipe) -> Recipe { scaled(substituted(r)) }
+
+    private static func substituted(_ r: Recipe) -> Recipe {
         let subs = substitutions.filter { s in s.covers(r.id) && r.ingredients.contains { $0.key == s.ingredient } }
         guard !subs.isEmpty else { return r }
         var name = r.name, steps = r.steps, ingredients = r.ingredients, tags = r.tags
@@ -301,6 +332,55 @@ enum Catalog {
             steps = steps.map(swap)
         }
         return Recipe(id: r.id, name: name, minutes: r.minutes, servings: r.servings, tags: tags, tint: r.tint, ingredients: ingredients, steps: steps)
+    }
+
+    /// How many the household cooks for (`AppStore` keeps it in step with the profile); nil before onboarding
+    static var people: Int?
+
+    /**
+     * Ingredient amounts scaled from the recipe's servings to the household ("For 1": 150 g → 80 g,
+     * 2 tbsp → 1 tbsp, 1 can → ½ can). Weights round to 10 g, spoons and cups to a quarter, cans and
+     * slices to a half; things counted whole (eggs, lemons, cloves) never go below one. Steps keep the
+     * written amounts; Cook says so.
+     */
+    static func scaled(_ r: Recipe) -> Recipe {
+        guard let people, people != r.servings, r.scaledFrom == nil else { return r }
+        let f = Double(people) / Double(r.servings)
+        let ingredients = r.ingredients.map { RecipeIngredient(key: $0.key, name: $0.name, qty: scaleQty($0.qty, f)) }
+        return Recipe(id: r.id, name: r.name, minutes: r.minutes, servings: people, tags: r.tags, tint: r.tint,
+                      ingredients: ingredients, steps: r.steps, scaledFrom: r.servings)
+    }
+
+    static func scaleQty(_ qty: String, _ f: Double) -> String {
+        let parts = qty.split(separator: " ", maxSplits: 1).map(String.init)
+        guard let first = parts.first else { return qty }
+        let n: Double
+        if first.contains("/") {
+            let nd = first.split(separator: "/").compactMap { Double($0) }
+            guard nd.count == 2, nd[1] != 0 else { return qty }
+            n = nd[0] / nd[1]
+        } else if let v = Double(first) { n = v } else { return qty } // "For 2", "a handful"
+        let unit = parts.count > 1 ? parts[1] : ""
+        let v = n * f
+        let out: Double
+        switch unit {
+        case "g", "ml": out = max(10, (v / 10).rounded() * 10)
+        case "tbsp", "tsp", "cup", "cups": out = max(0.25, (v * 4).rounded() / 4)
+        case "can", "cans", "slices", "tub", "head": out = max(0.5, (v * 2).rounded() / 2)
+        default: out = max(1, v.rounded()) // eggs, lemons, cloves, handfuls
+        }
+        var u = unit
+        if out <= 1, u.hasSuffix("s"), ["cans", "cups", "slices", "cloves"].contains(u) { u.removeLast() }
+        if out > 1, ["can", "cup", "slice", "clove"].contains(u) { u += "s" }
+        return u.isEmpty ? amount(out) : "\(amount(out)) \(u)"
+    }
+
+    /// 0.5 → "½", 1.25 → "1¼", 3 → "3"
+    private static func amount(_ v: Double) -> String {
+        let whole = Int(v), frac = v - Double(whole)
+        let glyph = abs(frac - 0.25) < 0.01 ? "¼" : abs(frac - 0.5) < 0.01 ? "½" : abs(frac - 0.75) < 0.01 ? "¾" : ""
+        if glyph.isEmpty { return "\(Int(v.rounded()))" }
+        return whole == 0 ? glyph : "\(whole)\(glyph)"
     }
 
     /// Amounts for common stand-ins when the original was counted ("2 fillets"), not weighed

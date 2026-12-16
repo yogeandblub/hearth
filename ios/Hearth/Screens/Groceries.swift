@@ -10,7 +10,6 @@ import SwiftUI
 struct ListScreen: View {
     @Environment(AppStore.self) private var store
     @State private var newItem = ""
-    @FocusState private var adding: Bool
     /// Ticked a moment ago: shown ticked briefly before it leaves the list
     @State private var leaving: Set<String> = []
     @State private var basketOpen = false
@@ -113,7 +112,7 @@ struct ListScreen: View {
                 if let pop { SavedPop(moment: pop) { if self.pop?.id == pop.id { self.pop = nil } }.id(pop.id) }
             }
             .navigationTitle("List")
-            // Our own header (title, share, add) so adding stays pinned while the list scrolls
+            // Our own header (title, search to add) so adding stays pinned while the list scrolls
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: GroceryRoute.self) { GroceryWhyScreen(name: $0.name) }
             .recipeDestinations()
@@ -133,6 +132,7 @@ struct ListScreen: View {
                 // Debug builds: `-why "Honey"` opens the why-it's-on-the-list page for that grocery
                 if let name = DebugLaunch.value("why") { path.append(GroceryRoute(name: name)) }
                 if let name = DebugLaunch.value("add") { newItem = name; add() }
+                if let typed = DebugLaunch.value("search") { newItem = typed } // `-search "<text>"`: suggestions as if typed
                 // `-pay YES` puts the first three groceries in the basket and pays for them
                 if DebugLaunch.flag("pay"), let items = store.groceries?.all.prefix(3) {
                     for item in items { store.toggleChecked(item.name) }
@@ -149,16 +149,6 @@ struct ListScreen: View {
         HStack {
             Text("List").font(.hearthHero).foregroundStyle(Color.hearthInk).accessibilityAddTraits(.isHeader)
             Spacer()
-            if let list = store.groceries, !list.all.isEmpty {
-                ShareLink(item: list.all.filter { !store.data.checked.contains($0.name) }.map { "• \($0.name)" }.joined(separator: "\n"),
-                          subject: Text("Grocery list")) {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(Color.hearthCard)).softShadow(0.5)
-                }
-                .tint(Color.hearthInk)
-                .accessibilityLabel("Share the list")
-            }
         }
         .padding(.horizontal, Metrics.gutter).padding(.top, Space.s)
         .background(Color.hearthBackground)
@@ -284,9 +274,13 @@ struct ListScreen: View {
     /// Where the coupons come from, and a way to pick or change stores
     private var storesLine: some View {
         let names = (store.data.stores ?? []).map(\.name)
+        let couponStores = names.filter(Catalog.runsCoupons)
+        let line = names.isEmpty ? "Pick your store and Grandma finds its coupons."
+            : couponStores.isEmpty ? "\(andList(names)) \(names.count == 1 ? "doesn't" : "don't") run coupons, so there are none to clip."
+            : "Coupons from \(andList(couponStores))"
         return HStack(spacing: Space.m) {
             Image(systemName: "storefront.fill").font(.system(size: 18, weight: .semibold))
-            Text(names.isEmpty ? "Pick your store and Grandma finds its coupons." : "Coupons from \(andList(names))")
+            Text(line)
                 .font(.hearthBody).frame(maxWidth: .infinity, alignment: .leading)
             Button(names.isEmpty ? "Find stores" : "Change") { pickingStores = true }
                 .font(.hearthBody.weight(.semibold)).underline()
@@ -363,23 +357,11 @@ struct ListScreen: View {
 
     /// Pinned under the title: add your own things, and hear about any coupon Grandma finds for them
     private var addBar: some View {
-        let field = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let onList = Set(store.groceries?.all.map(\.name) ?? [])
         return VStack(alignment: .leading, spacing: Space.s) {
-            HStack(spacing: Space.m) {
-                TextField("Add an item, like coffee", text: $newItem)
-                    .focused($adding)
-                    .submitLabel(.done)
-                    .onSubmit(add)
-                    .padding(.horizontal, Space.l + 2).frame(minHeight: 44)
-                    .background(field.fill(Color.hearthCard).overlay(field.strokeBorder(Color.hearthLine)))
-                Button(action: add) {
-                    Image(systemName: "plus").font(.system(size: 17, weight: .bold))
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(Color.hearthAction))
-                        .foregroundStyle(Color.hearthOnAction)
-                }
-                .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
-                .accessibilityLabel("Add to list")
+            GrocerySearchField(text: $newItem, placeholder: "Add an item, like coffee", exclude: onList) { name in
+                newItem = name
+                add()
             }
             if let found {
                 Label(found, systemImage: "tag.fill").font(.hearthCaption.weight(.semibold))

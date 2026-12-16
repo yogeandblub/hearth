@@ -74,8 +74,13 @@ struct Planner {
         if !expiring.isEmpty {
             reasons.append(Reason(kind: .expiring, text: "Uses the \(expiring.map { $0.name.lowercased() }.joined(separator: " and ")) before it goes off."))
         }
-        if household.busy[week, default: []].contains(day) && r.minutes <= profile.busyMinutes {
-            reasons.append(Reason(kind: .busy, text: "\(Days.names[day]) is a busy night, and this takes \(r.minutes) minutes."))
+        if household.busy[week, default: []].contains(day) {
+            if let prep = Catalog.prep[r.id], r.minutes > 10 || prep.when == .nightBefore {
+                let ahead = prep.when == .nightBefore ? "made the night before" : "made ahead at the weekend"
+                reasons.append(Reason(kind: .busy, text: "\(Days.names[day]) is busy, so this is \(ahead)\(prep.reheat.map { " and takes \($0) minutes to warm" } ?? "")."))
+            } else if r.minutes <= profile.busyMinutes {
+                reasons.append(Reason(kind: .busy, text: "\(Days.names[day]) is busy, and this takes \(r.minutes) minutes."))
+            }
         }
         let loved = profile.ratings
             .filter { $0.value >= 4 && $0.key != r.id }
@@ -115,10 +120,23 @@ struct Planner {
         return Scored(recipe: r, reasons: reasons, score: reasons.count + (coverage(r).missing.isEmpty ? 1 : 0))
     }
 
-    /// Right kind of meal, nothing avoided, quick enough on busy nights
+    /// Right kind of meal, nothing avoided, quick enough on busy days
     private func candidates(_ slot: Slot, _ week: Week, _ day: Int) -> [Recipe] {
-        let busy = slot == .dinner && household.busy[week, default: []].contains(day)
-        return Catalog.recipes.map(Catalog.adapted).filter { Planner.fits($0, slot) && !avoided($0) && (!busy || $0.minutes <= profile.busyMinutes) }
+        let busy = household.busy[week, default: []].contains(day)
+        return Catalog.recipes.map(Catalog.adapted).filter { Planner.fits($0, slot) && !avoided($0) && (!busy || quickEnough($0, slot)) }
+    }
+
+    /**
+     * On a busy day: breakfast and lunch take 10 minutes or were made ahead (overnight oats); dinner fits
+     * the household's busy-night minutes or is a batch dish made at the weekend that only needs warming.
+     * Snacks are grabbed, so any will do.
+     */
+    func quickEnough(_ r: Recipe, _ slot: Slot) -> Bool {
+        switch slot {
+        case .breakfast, .lunch: r.minutes <= 10 || Catalog.prep[r.id] != nil
+        case .dinner: r.minutes <= profile.busyMinutes || Catalog.prep[r.id]?.reheat != nil
+        case .snack: true
+        }
     }
 
     /// Other recipes Grandma would put in this slot, best first
@@ -146,8 +164,12 @@ struct Planner {
      * `maxRepeats` times; when the recipe book runs out of dishes that fit (a strict diet, allergies), the
      * slot stays empty rather than the same dish every night (see `shortfall`). On a busy night with
      * nothing quick enough, the quickest dish that fits is used.
+     *
+     * `other` is the neighbouring week's plan: dishes on it are passed over while something else fits,
+     * so next week isn't a copy of this one.
      */
-    func draftWeek(_ week: Week, fromDay: Int = 0, keep: WeekPlan = []) -> WeekPlan {
+    func draftWeek(_ week: Week, fromDay: Int = 0, keep: WeekPlan = [], other: WeekPlan = []) -> WeekPlan {
+        let eatenOther = Set(other.flatMap { $0 }.map(\.recipeId))
         var used: [String: Int] = [:]
         var days: WeekPlan = []
         var buying: [String: Double] = [:] // ingredient key → price, for the budget
@@ -167,21 +189,23 @@ struct Planner {
                 continue
             }
             var meals: [PlannedMeal] = []
-            for slot in Slot.allCases where profile.meals.contains(slot) {
+            for slot in Slot.allCases where profile.meals.contains(slot) && household.eatingOut(week, day, slot) == nil {
                 let cap = Self.maxRepeats[slot] ?? 2
                 let soft = slot == .dinner ? 1 : 2
                 // Rotate ties by day so the week doesn't feel repetitive
                 let tie = { (r: Recipe) in (r.minutes + day * 7) % 13 }
                 var all = candidates(slot, week, day)
-                if all.isEmpty, slot == .dinner, household.busy[week, default: []].contains(day) {
-                    // Nothing quick enough on a busy night: the quickest dish that fits beats no dinner
+                if all.isEmpty, household.busy[week, default: []].contains(day) {
+                    // Nothing quick enough on a busy day: the quickest dish that fits beats an empty slot
                     let any = Catalog.recipes.map(Catalog.adapted).filter { Planner.fits($0, slot) && !avoided($0) }
                     if let quickest = any.map(\.minutes).min() { all = any.filter { $0.minutes == quickest } }
                 }
                 let allowed = all.filter { used[$0.id, default: 0] < cap }
                 let fresh = allowed.filter { used[$0.id, default: 0] < soft }
+                let novel = fresh.filter { !eatenOther.contains($0.id) }
+                let pool = !novel.isEmpty ? novel : !fresh.isEmpty ? fresh : allowed
                 let spent = buying.values.reduce(0, +)
-                let best = (fresh.isEmpty ? allowed : fresh)
+                let best = pool
                     .map { (scored: score($0, week, day), over: spent + newCost($0) > budget) }
                     .min { a, b in
                         if a.over != b.over { return !a.over } // within budget first
@@ -199,9 +223,9 @@ struct Planner {
     }
 
     /// Meals the household asked for that the draft couldn't fill (from `fromDay` on)
-    func shortfall(_ plan: WeekPlan, fromDay: Int = 0) -> Int {
+    func shortfall(_ plan: WeekPlan, _ week: Week, fromDay: Int = 0) -> Int {
         plan.enumerated().filter { $0.offset >= fromDay }.reduce(0) { n, day in
-            n + profile.meals.filter { slot in !day.element.contains { $0.slot == slot } }.count
+            n + profile.meals.filter { slot in !day.element.contains { $0.slot == slot } && household.eatingOut(week, day.offset, slot) == nil }.count
         }
     }
 

@@ -16,7 +16,7 @@ enum GrandmaRules {
 
     static func starters(for context: String?) -> [String] {
         switch page(context) {
-        case "plan": ["Swap a meal this week", "Quicker meals on busy nights", "More vegetarian dinners", "Plan next week"]
+        case "plan": ["Swap a meal this week", "Quicker meals on busy days", "More vegetarian dinners", "Plan next week"]
         case "list": ["What do I still need to buy?", "Any more coupons?", "I'd rather not buy something", "Keep it under budget"]
         case "pantry": ["Use up what's spoiling", "What can I cook with what I have?", "I just did a big shop"]
         default: ["What's for dinner tonight?", "Something quick tonight", "Use up what's spoiling", "Swap a meal this week", "What do I still need to buy?"]

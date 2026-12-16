@@ -139,6 +139,22 @@ extension KitchenProgress {
     }
 
     /**
+     * Monthly counting arrived after some households had already been busy this month, so their sheet
+     * read 0 of 5. Once, credit this month with the lifetime counts, but only when every sticker they've
+     * earned is from this month (they started this month), so older activity isn't counted twice.
+     */
+    mutating func backfillThisMonth() {
+        guard monthBackfilled != true else { return }
+        monthBackfilled = true
+        let start = MonthlySheets.date(MonthlySheets.key()) ?? .now
+        guard earned.values.allSatisfy({ $0 >= start }) else { return }
+        let key = MonthlySheets.key()
+        for (c, n) in counts where n > monthlyCount(key, c) {
+            bumpMonthly(c, by: n - monthlyCount(key, c))
+        }
+    }
+
+    /**
      * Prototype only: a few past months filled in, so the book has history to look through. Some sheets
      * complete, some partial, and one month with nothing (which then doesn't show). Runs once per install.
      */

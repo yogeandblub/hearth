@@ -19,6 +19,9 @@ enum GrandmaAgent {
     Keep replies short: one to three sentences, plain words, no emoji, no markdown. Only suggest recipes from the recipe book (tools take their ids), but in what you write always call a dish by its name ("black bean tacos with lime slaw"), never its id. Always write a reply to the user, even when you call tools.
 
     The household's answers (how many people, kids or picky eaters, allergies, diet, which meals, busy nights, weeknight minutes, budget) can all be changed through update_profile when they tell you. A diet (vegetarian, pescatarian, vegan) is strict like an allergy: set it with diet, don't list avoids for it. Saving changes the plan by itself: next week is redrafted at once (unless approved), and if the rest of this week no longer fits, Today asks them to OK a redraft. So after saving, say that next week is updated and, if this week is affected, that it's waiting for their OK on Today. Never offer to redo a week yourself.
+    Busy days (busy_days) cover the whole day: on them breakfast and lunch take 10 minutes or are made ahead, and dinner fits their busy-night minutes or is a batch dish cooked at the weekend that only needs warming. Today reminds them what to prep: overnight oats the night before (they need 6 hours in the fridge), snacks that keep and batch dinners on Saturday or Sunday. When they ask when to prep, say that.
+    You can see their calendar events with descriptions (under Calendar). Use them to make choices and say why, naming the event: a meal they eat out is already left off the plan (don't plan it); for a potluck, suggest a dish to bring from the recipe book that they have most of, and offer to add what's missing; with guests coming, suggest a dish that feeds more and offer the swap; on a late or packed day, suggest a quicker or made-ahead meal. If an event's notes mention food (catered, a dish to bring, a dietary need), act on it. Never read their events back in full unless asked; mention only what matters for the food.
+    Coupons come only from the stores they picked; with none picked there are no coupons, and the top of the List has Find stores.
 
     If the household's diet is "other", they follow a diet the app has no button for: ask what it is (one easy question) unless the notes already say, then save what it rules out with update_profile (avoid, and a short note such as "Halal: no pork or alcohol"). Coupons come from the stores they shop at (in the context); when they shop at several, say which store has the deal.
 
@@ -175,6 +178,26 @@ enum GrandmaAgent {
         return (change, facts)
     }
 
+    /// The household's events from now to the end of next week, one per line, with what Grandma read in each
+    private static func calendarLines(_ store: AppStore) -> String {
+        guard let c = store.data.calendar else { return "" }
+        let upcoming = c.blocks.filter { $0.end > .now }.sorted { $0.start < $1.start }.prefix(40)
+        return upcoming.map { (e: BusyBlock) -> String in
+            let day = e.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+            let when: String = e.allDay == true ? day + ", all day"
+                : day + " " + e.start.formatted(.dateTime.hour().minute()) + " to " + e.end.formatted(.dateTime.hour().minute())
+            let r = EventRead.read(e)
+            var line = "- \(when): \(e.title ?? "Busy")"
+            if let place = e.location, !place.isEmpty { line += " (at \(place))" }
+            if let notes = e.notes, !notes.isEmpty { line += ". Notes: \(notes.replacingOccurrences(of: "\n", with: " ").prefix(300))" }
+            if let slot = r.out { line += " [eating out: \(slot.rawValue.lowercased()) left off the plan]" }
+            if r.potluck { line += " [potluck: they bring a dish]" }
+            if r.hosting { line += " [guests coming]" }
+            if e.free == true { line += " [marked free]" }
+            return line
+        }.joined(separator: "\n")
+    }
+
     /// What Grandma knows right now: the household, both weeks, what's spoiling, deals and the recipe book
     private static func context(_ store: AppStore, _ planner: Planner) -> String {
         let h = planner.household
@@ -201,10 +224,14 @@ enum GrandmaAgent {
         \(week(.next))
 
         Groceries vs the $\(h.profile.budget) budget: this week about \(money(planner.budgetCheck(store.plan(.this), fromDay: Days.today).cost)) still to buy; next week about \(money(planner.budgetCheck(store.plan(.next)).cost)) (\(budgetWords(planner.budgetCheck(store.plan(.next)).difference))). Spent so far this week: \(money(store.spentThisWeek)).
-        Meals left open because no dish fits: \(planner.shortfall(store.plan(.this), fromDay: Days.today)) this week, \(planner.shortfall(store.plan(.next))) next week.
+        Meals left open because no dish fits: \(planner.shortfall(store.plan(.this), .this, fromDay: Days.today)) this week, \(planner.shortfall(store.plan(.next), .next)) next week.
         Use soon: \(soon.ifEmpty("nothing"))
         Shops at: \((store.data.stores ?? []).map(\.name).joined(separator: ", ").ifEmpty("not picked yet (the List has Find stores)"))
+        No coupons at: \((store.data.stores ?? []).map(\.name).filter { !Catalog.runsCoupons($0) }.joined(separator: ", ").ifEmpty("none of their stores")) (everyday low prices; never offer coupons there)
         Deals: \(Catalog.deals.map { "\($0.key) \($0.save) at \($0.store)" }.joined(separator: ", "))
+
+        Calendar (\(store.data.calendar.map { $0.source == .google ? "Google Calendar" : "sample calendar" } ?? "not connected")):
+        \(calendarLines(store).ifEmpty("no events"))
 
         Recipe book:
         \(book)
@@ -230,7 +257,7 @@ enum GrandmaAgent {
                 "remove_likes": strings, "remove_avoid": strings,
                 "loved_recipes": recipeIds,
                 "busy_minutes": ["type": "number", "description": "Longest cook time on a busy night"],
-                "busy_days": ["type": "array", "items": ["type": "integer", "minimum": 0, "maximum": 6], "description": "Busy weeknights every week, 0 = Monday. Replaces the current list."],
+                "busy_days": ["type": "array", "items": ["type": "integer", "minimum": 0, "maximum": 6], "description": "Busy days every week, 0 = Monday. Replaces the current list."],
                 "budget": ["type": "number", "description": "Weekly grocery budget in dollars"],
                 "people": ["type": "integer"],
                 "meals": ["type": "array", "items": ["type": "string", "enum": Slot.allCases.map(\.rawValue)], "description": "Which meals to plan. Replaces the current list."],

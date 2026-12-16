@@ -60,7 +60,7 @@ struct AnswersScreen: View {
                             }
                         }
                     }
-                    question("Which nights are busy?", columns: Array(repeating: GridItem(.flexible(), spacing: Space.s), count: 4)) {
+                    question("Which days are busy?", columns: Array(repeating: GridItem(.flexible(), spacing: Space.s), count: 4)) {
                         ForEach(0..<7, id: \.self) { d in
                             tile(Days.short[d], on: p.busyDays.contains(d), spoken: Days.names[d]) {
                                 if p.busyDays.contains(d) { p.busyDays.removeAll { $0 == d } } else { p.busyDays.append(d) }

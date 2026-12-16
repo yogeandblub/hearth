@@ -106,6 +106,8 @@ struct TodayScreen: View {
             .tourSpot("today.glance")
             .id("today.glance")
 
+            if !store.prepToday.isEmpty { prepList(store.prepToday) }
+
             ForEach(store.planApprovals) { a in
                 ApprovalCard(message: a.text, approveLabel: a.action,
                              approve: { withAnimation(.snappy) { store.resolve(a, accepted: true); notice = "Done. The plan and list are updated." } },
@@ -125,6 +127,41 @@ struct TodayScreen: View {
 
             dayMeals(planner, excluding: selected == Days.today ? featured : nil)
         }
+    }
+
+    /**
+     * Make-ahead reminders, flat like the rest of the day's information: "Tonight" for what needs a night
+     * in the fridge or a busy tomorrow, "This weekend" for next week's snacks and batch dinners. Each opens
+     * its recipe.
+     */
+    private func prepList(_ tasks: [AppStore.PrepTask]) -> some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            Divider().overlay(Color.hearthLine).padding(.bottom, Space.xs)
+            ForEach([true, false], id: \.self) { tonight in
+                let group = tasks.filter { $0.tonight == tonight }
+                if !group.isEmpty {
+                    Text(tonight ? "Prep tonight" : "Prep this weekend").font(.hearthHeadline).foregroundStyle(Color.hearthInk)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(group) { t in
+                        Button { path.append(RecipeRoute(recipeId: t.recipeId, week: t.week, day: t.day, slot: t.slot)) } label: {
+                            HStack(alignment: .top, spacing: Space.m) {
+                                Image(systemName: "timer").font(.system(size: 18, weight: .semibold)).frame(width: 24)
+                                VStack(alignment: .leading, spacing: Space.xs) {
+                                    Text(t.label).font(.hearthBody.weight(.semibold))
+                                    Text(t.task).font(.hearthCaption).fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                                Chip(text: "\(t.minutes) min", kind: .time)
+                            }
+                            .foregroundStyle(Color.hearthInk)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Space.xs)
     }
 
     /// "$26 left of $90 this week", with the bar running the full width underneath

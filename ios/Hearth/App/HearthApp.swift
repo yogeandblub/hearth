@@ -87,6 +87,8 @@ struct RootView: View {
             if let n = DebugLaunch.value("tour").flatMap(Int.init) { store.setTourStep(n - 1) } // `-tour <n>`: Grandma's tour at stop n
             if DebugLaunch.flag("afterTour") { store.afterTour() } // what Grandma asks once the tour ends
             if DebugLaunch.value("tab") == "chat" { store.openChat(DebugLaunch.value("draft") ?? "", from: DebugLaunch.value("chatFrom") ?? "tab:today") } // `-draft "<text>"` prefills the field
+            // `-finishDraft YES`: finish onboarding with the saved draft's answers, as Plan my week does
+            if DebugLaunch.flag("finishDraft"), store.profile == nil, let draft = store.data.onboarding { store.finishOnboarding(draft.profile) }
             if DebugLaunch.flag("sample"), store.profile == nil { store.finishOnboarding(Catalog.sampleProfile, pantry: Catalog.samplePantry()) }
             if DebugLaunch.flag("stickers") { store.debugSetProgress(Achievements.sample) }
             if DebugLaunch.flag("sampleCalendar"), store.data.calendar == nil {

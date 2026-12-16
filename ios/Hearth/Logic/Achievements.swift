@@ -30,6 +30,7 @@ struct KitchenProgress: Codable, Equatable {
     var sheetEarned: [String: Date]? = nil      // "2026-12:plan" → when
     var unlockedSecrets: [String]? = nil        // Grandma's secret recipes bought with points
     var pastSeeded: Bool? = nil                 // prototype: sample past sheets added once
+    var monthBackfilled: Bool? = nil            // activity from before monthly counting, credited once
 
     static let maxFeatured = 5
 

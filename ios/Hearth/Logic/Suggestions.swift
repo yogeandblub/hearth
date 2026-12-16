@@ -10,6 +10,19 @@ extension Planner {
         let today = Days.today
         let thisWeek = weeks[.this] ?? []
 
+        // The calendar says they're eating out, but the meal is still planned (it was drafted before the event)
+        for day in today..<7 where day < thisWeek.count {
+            for m in thisWeek[day] {
+                guard let event = household.eatingOut(.this, day, m.slot), let r = Catalog.recipe(m.recipeId) else { continue }
+                let when = day == today ? "today" : Days.names[day]
+                out.append(Approval(
+                    id: "out-\(day)-\(m.slot.rawValue)",
+                    text: "Your calendar has \(event) \(when == "today" ? "today" : "on \(when)"), so you're eating out. Take the \(r.name.lowercased()) off \(when == "today" ? "today's" : "\(when)'s") \(m.slot.rawValue.lowercased())? Its groceries leave the list too.",
+                    action: "Take it off",
+                    effect: .init(week: .this, day: day, slot: m.slot, recipeId: "")))
+            }
+        }
+
         // A long dinner on a busy night
         for day in today..<7 where household.busy[.this, default: []].contains(day) && day < thisWeek.count {
             guard let dinner = thisWeek[day].first(where: { $0.slot == .dinner }), let r = Catalog.recipe(dinner.recipeId),

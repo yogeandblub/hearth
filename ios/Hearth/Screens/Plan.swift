@@ -10,6 +10,7 @@ struct PlanScreen: View {
     @State private var stripWeek: Week = DebugLaunch.value("week") == "next" ? .next : .this // `-week next` for screenshots
     @State private var selected = DayRef(week: .this, day: Days.today)
     @State private var swapping: SwapTarget?
+    @State private var openEvent: BusyBlock?
     @State private var calendarOpen = DebugLaunch.flag("calendar")
     /// Grandma's swaps since Plan was last opened: marked for this visit, then forgotten
     @State private var justChanged: [AppStore.PlanChange] = []
@@ -66,8 +67,13 @@ struct PlanScreen: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .task { await store.refreshCalendar() }
+            .task {
+                await store.refreshCalendar()
+                // `-event "<title>"`: opens that calendar event's sheet, for screenshots
+                if let t = DebugLaunch.value("event") { openEvent = store.data.calendar?.blocks.first { $0.title == t } }
+            }
             .sheet(item: $swapping) { t in SwapSheet(target: t).presentationDetents([.medium, .large]) }
+            .sheet(item: $openEvent) { e in EventSheet(event: e).presentationDetents([.medium, .large]) }
             .sheet(isPresented: $calendarOpen) {
                 ScrollView { CalendarCard().padding(Metrics.gutter) }
                     .background(Color.hearthBackground)
@@ -136,7 +142,7 @@ struct PlanScreen: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(past)
-                .accessibilityLabel("\(Days.long(Days.date(week, d)))\(busy.contains(d) ? ", busy night" : "")")
+                .accessibilityLabel("\(Days.long(Days.date(week, d)))\(busy.contains(d) ? ", busy day" : "")")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -156,7 +162,7 @@ struct PlanScreen: View {
         LazyVStack(alignment: .leading, spacing: Space.m, pinnedViews: []) {
             if store.data.calendar == nil { connectRow }
             // The recipe book ran out of dishes that fit (a strict diet, allergies): say so, don't repeat one dish all week
-            let short = planner.shortfall(store.plan(.this), fromDay: Days.today) + (store.data.nextApproved ? 0 : planner.shortfall(store.plan(.next)))
+            let short = planner.shortfall(store.plan(.this), .this, fromDay: Days.today) + (store.data.nextApproved ? 0 : planner.shortfall(store.plan(.next), .next))
             if short > 0 {
                 HStack(alignment: .top, spacing: Space.m) {
                     GrandmaView().frame(width: 28)
@@ -179,7 +185,7 @@ struct PlanScreen: View {
                 .font(.hearthHeadline).foregroundStyle(Color.hearthInk)
                 .padding(.horizontal, Space.xs)
             } else {
-                ApprovalCard(message: "I drafted next week from your answers, your busy nights, what's in the pantry and this week's deals. " + budgetLine(planner) + " Swap anything you like, then approve it.",
+                ApprovalCard(message: "I drafted next week from your answers, your busy days, what's in the pantry and this week's deals. " + budgetLine(planner) + " Swap anything you like, then approve it.",
                              approveLabel: "Approve week",
                              approve: { withAnimation(.snappy) { store.approveNext() } },
                              dismiss: { store.openChat("For next week, ", from: "plan:next-week") })
@@ -213,7 +219,7 @@ struct PlanScreen: View {
                 IconSquare(symbol: "calendar.badge.plus", tint: .lilac)
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text("Add your calendar").font(.hearthHeadline)
-                    Text("Grandma plans quick dinners on busy nights.").font(.hearthCaption)
+                    Text("Grandma plans quick or made-ahead meals on busy days.").font(.hearthCaption)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold))
@@ -248,11 +254,18 @@ struct PlanScreen: View {
             Rectangle().fill(Color.hearthLine).frame(width: 1).padding(.vertical, Space.m)
 
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(busyBlocks.enumerated()), id: \.offset) { _, b in
-                    row(title: "Busy", subtitle: BusyNights.describe(b, on: date), square: IconSquare(symbol: "clock.fill", tint: .tangerineTint))
+                // The day's events by name; tapping one shows it and what Grandma did about it
+                ForEach(busyBlocks) { b in
+                    let reading = EventRead.read(b)
+                    let original = store.data.calendar?.blocks.first { $0.title == b.title && $0.start <= b.start && $0.end >= b.end } ?? b // uncut, for the sheet
+                    row(title: b.title ?? "Busy",
+                        subtitle: ([BusyNights.describe(b, on: date)] + [b.location].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · "),
+                        faded: !b.takesTime, tap: { openEvent = original },
+                        square: IconSquare(symbol: reading.out != nil ? "fork.knife" : reading.potluck ? "takeoutbag.and.cup.and.straw.fill" : "calendar",
+                                           tint: b.takesTime ? .tangerineTint : .lilac, action: { openEvent = original }, label: "About \(b.title ?? "this event")"))
                 }
-                if busyBlocks.isEmpty && toldBusy {
-                    row(title: "Busy night", subtitle: "You said \(Days.names[d])s are busy", square: IconSquare(symbol: "clock.fill", tint: .tangerineTint))
+                if !busyBlocks.contains(where: \.takesTime) && toldBusy {
+                    row(title: "Busy day", subtitle: "You said \(Days.names[d])s are busy", square: IconSquare(symbol: "clock.fill", tint: .tangerineTint))
                 }
                 ForEach(shownSlots, id: \.self) { slot in
                     if let m = meals.first(where: { $0.slot == slot }), let r = Catalog.recipe(m.recipeId) {
@@ -263,6 +276,12 @@ struct PlanScreen: View {
                             square: IconSquare(symbol: "arrow.up.arrow.down", tint: tint(slot), action: {
                                 swapping = SwapTarget(week: week, day: d, slot: slot)
                             }, label: "Swap \(slot.rawValue.lowercased())"))
+                    } else if let event = planner.household.eatingOut(week, d, slot) {
+                        // The calendar says they're out: nothing planned or bought, but they can still add one
+                        row(title: "Eating out", subtitle: "\(slot.rawValue) · \(event)", faded: true,
+                            square: IconSquare(symbol: "plus", tint: tint(slot), action: {
+                                swapping = SwapTarget(week: week, day: d, slot: slot)
+                            }, label: "Plan \(slot.rawValue.lowercased()) anyway"))
                     } else {
                         row(title: "No \(slot.rawValue.lowercased())", subtitle: "Tap + to add one", faded: true,
                             square: IconSquare(symbol: "plus", tint: tint(slot), action: {
@@ -294,7 +313,7 @@ struct PlanScreen: View {
 
     /// A row in a day card. With a link, the text opens the recipe; the square is its own button beside it.
     /// `thumb` puts the recipe's photo in front; `swapped` marks a meal Grandma just changed (for a few seconds)
-    private func row(title: String, subtitle: String, faded: Bool = false, thumb: Recipe? = nil, swapped: Bool = false, link: RecipeRoute? = nil, square: IconSquare) -> some View {
+    private func row(title: String, subtitle: String, faded: Bool = false, thumb: Recipe? = nil, swapped: Bool = false, link: RecipeRoute? = nil, tap: (() -> Void)? = nil, square: IconSquare) -> some View {
         let text = HStack(spacing: Space.m) {
             if let thumb { RecipeThumb(source: store.photo(for: thumb.id), placeholder: thumb.placeholder, size: 48) }
             VStack(alignment: .leading, spacing: Space.xs) {
@@ -310,6 +329,8 @@ struct PlanScreen: View {
         return HStack(spacing: Space.m) {
             if let link {
                 NavigationLink(value: link) { text }.buttonStyle(.plain)
+            } else if let tap {
+                Button(action: tap) { text }.buttonStyle(.plain)
             } else {
                 text
             }
@@ -381,6 +402,20 @@ struct SwapSheet: View {
                         }
                     }
                 }
+                // Nothing here they fancy: Grandma can find or suggest something else in chat
+                Button {
+                    let day = Days.label(target.week, target.day)
+                    let when = "\(day == "Today" ? "today" : day)'s \(target.slot.rawValue.lowercased())"
+                    let draft = current.map { "Instead of \($0.name.lowercased()) for \(when), I'd like " } ?? "For \(when), I'd like "
+                    dismiss()
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(450)) // one sheet closes before chat opens
+                        store.openChat(draft, from: "plan:swap")
+                    }
+                } label: {
+                    Label("Ask Grandma for something else", systemImage: "bubble.left.fill")
+                }
+                .buttonStyle(.hearth(.secondary, fullWidth: true))
             }
             .padding(Metrics.gutter)
         }

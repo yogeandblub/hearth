@@ -20,7 +20,7 @@ struct WeekStrip: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(names[d] + (busy.contains(d) ? ", busy night" : ""))
+                .accessibilityLabel(names[d] + (busy.contains(d) ? ", busy day" : ""))
                 .accessibilityAddTraits(selected == d ? .isSelected : [])
             }
         }

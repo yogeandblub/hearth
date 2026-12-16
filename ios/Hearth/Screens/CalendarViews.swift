@@ -7,6 +7,7 @@ struct CalendarCard: View {
     @Environment(\.webAuthenticationSession) private var webAuth
     @State private var working = false
     @State private var error: String?
+    @State private var openEvent: BusyBlock?
 
     var body: some View {
         CardSurface {
@@ -20,23 +21,61 @@ struct CalendarCard: View {
             }
         }
         .sensoryFeedback(.success, trigger: store.data.calendar?.syncedAt)
+        .sheet(item: $openEvent) { e in EventSheet(event: e).presentationDetents([.medium, .large]) }
+    }
+
+    /// The next few events, soonest first; each opens its detail sheet
+    private func comingUp(_ c: CalendarSync) -> some View {
+        let next = c.blocks.filter { $0.end > .now && $0.title != nil }.sorted { $0.start < $1.start }.prefix(6)
+        return VStack(alignment: .leading, spacing: 0) {
+            if !next.isEmpty { Text("COMING UP").font(.hearthData).padding(.bottom, Space.xs) }
+            ForEach(Array(next)) { e in
+                Button { openEvent = e } label: {
+                    HStack(spacing: Space.m) {
+                        let r = EventRead.read(e)
+                        Image(systemName: r.out != nil ? "fork.knife" : r.potluck ? "takeoutbag.and.cup.and.straw.fill" : "calendar")
+                            .font(.system(size: 16, weight: .semibold)).frame(width: 24)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(e.title ?? "Busy").font(.hearthBody.weight(.semibold)).lineLimit(1)
+                            // "Tue, Dec 22 · 5 PM": the date too, since the list runs into next week
+                            Text(e.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) + " · "
+                                 + (e.allDay == true ? "All day" : e.start.formatted(.dateTime.hour().minute()).replacingOccurrences(of: ":00", with: "")))
+                                .font(.hearthCaption)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                    }
+                    .padding(.vertical, Space.s)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .foregroundStyle(Color.hearthInk)
     }
 
     private var notConnected: some View {
         VStack(alignment: .leading, spacing: Space.l) {
             Label("Your calendar", systemImage: "calendar").font(.hearthHeadline).foregroundStyle(Color.hearthInk)
-            Text("Grandma reads when you're busy, never what the events are, and plans quick dinners on those nights.")
+            Text("Grandma reads your events (titles, times, places and descriptions) to plan around them: quick meals on busy days, nothing to cook when you're eating out, a dish for a potluck. They stay on your phone, and go to Grandma's chat when you talk to her.")
                 .font(.hearthBody).foregroundStyle(Color.hearthInk).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: Space.m) {
-                if GoogleConfig.isSetUp {
-                    Button(working ? "Connecting…" : "Connect Google Calendar") { Task { await connectGoogle() } }
-                        .buttonStyle(.hearthPrimary)
-                    Button("Try a sample") { useSample() }.buttonStyle(.hearthQuiet)
-                } else {
-                    Button("Use a sample calendar") { useSample() }.buttonStyle(.hearthPrimary)
-                }
+            // Labels stay on one line: side by side when they fit, stacked when they don't
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.m) { connectButtons }
+                VStack(alignment: .leading, spacing: Space.m) { connectButtons }
             }
             .disabled(working)
+        }
+    }
+
+    @ViewBuilder private var connectButtons: some View {
+        if GoogleConfig.isSetUp {
+            Button(working ? "Connecting…" : "Connect Google Calendar") { Task { await connectGoogle() } }
+                .buttonStyle(.hearthPrimary).lineLimit(1).fixedSize()
+            Button("Try a sample") { useSample() }.buttonStyle(.hearthQuiet).lineLimit(1).fixedSize()
+        } else {
+            Button("Use a sample calendar") { useSample() }.buttonStyle(.hearthPrimary).lineLimit(1).fixedSize()
         }
     }
 
@@ -58,8 +97,9 @@ struct CalendarCard: View {
                         .disabled(working)
                 }
             }
+            comingUp(c)
             ChipRow(chips: [
-                Chip(text: "\(thisWeek) busy night\(thisWeek == 1 ? "" : "s") left this week", kind: .busy),
+                Chip(text: "\(thisWeek) busy day\(thisWeek == 1 ? "" : "s") left this week", kind: .busy),
                 Chip(text: "\(nights[.next, default: []].count) next week", kind: .busy),
             ])
             HStack(spacing: Space.m) {
