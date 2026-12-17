@@ -37,8 +37,13 @@ struct Planner {
 
     /// Recipes the household said never to plan, by tag or ingredient
     /// Dislikes and allergies alike; an allergy rules out its whole family of ingredients
+    var blockedFoods: Set<String> {
+        let dislikes = (profile.dislikes ?? []).map { Catalog.ingredientKey(matching: $0) ?? $0.lowercased().replacingOccurrences(of: " ", with: "-") }
+        return Set(profile.avoid).union(dislikes).union(Allergies.blocked(profile.allergies ?? [])).union(Diets.blocked(profile.diet))
+    }
+
     func avoided(_ r: Recipe) -> Bool {
-        let blocked = Set(profile.avoid).union(Allergies.blocked(profile.allergies ?? [])).union(Diets.blocked(profile.diet))
+        let blocked = blockedFoods
         return r.tags.contains { blocked.contains($0) } || r.ingredients.contains { blocked.contains($0.key) }
     }
 
@@ -256,7 +261,7 @@ struct Planner {
                 let k = m.ingredient.key
                 if needed[k] == nil {
                     order.append(k)
-                    needed[k] = Grocery(key: k, name: m.ingredient.name, price: Catalog.prices[k] ?? 3, save: m.deal?.amount ?? 0,
+                    needed[k] = Grocery(key: k, name: m.ingredient.name, price: Catalog.estimatedPrice(k), save: m.deal?.amount ?? 0,
                                         store: m.deal?.store, deal: m.deal?.save, forMeals: [])
                 }
                 if !needed[k]!.forMeals.contains(r.name) { needed[k]!.forMeals.append(r.name) }

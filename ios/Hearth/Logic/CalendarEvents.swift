@@ -17,27 +17,36 @@ enum EventRead {
     }
 
     static func read(_ e: BusyBlock) -> Reading {
-        let text = [e.title, e.notes].compactMap { $0 }.joined(separator: " ").lowercased()
+        let title = (e.title ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = [e.title, e.notes].compactMap { $0 }.joined(separator: "\n").lowercased()
         guard !text.isEmpty, e.free != true else { return Reading() }
-        let has = { (words: [String]) in words.contains { text.contains($0) } }
+        let has = { (phrases: [String]) in
+            phrases.contains { phrase in
+                text.range(of: #"\b\#(NSRegularExpression.escapedPattern(for: phrase))\b"#, options: .regularExpression) != nil
+            }
+        }
         var r = Reading()
         r.potluck = has(["potluck", "pot luck", "bring a dish", "bring a side", "bring a dessert", "bring something", "bring food"])
         r.hosting = has(["hosting", "guests", "friends over", "people over", "at ours", "at our place", "at our house", "come over", "coming over"])
-        guard !r.hosting else { return r } // a dinner at home is still cooked at home
+        guard !r.hosting, !title.contains("at home") else { return r }
         let hour = Calendar.current.component(.hour, from: e.start)
-        let mealWords = ["dinner", "supper", "lunch", "brunch", "breakfast", "restaurant", "reservation", "date night",
-                         "catered", "food provided", "dinner provided", "lunch provided", "banquet", "gala", "wedding", "bbq", "barbecue"]
-        guard r.potluck || has(mealWords) else { return r }
-        if e.allDay == true {
-            // "Catered lunch" on an all-day offsite still means lunch out
-            if has(["lunch", "catered"]) { r.out = .lunch } else if has(["dinner", "supper"]) { r.out = .dinner }
-            return r
+        // A bare meal word also appears in reminders like "Dinner prep" and "Lunch break".
+        let mealOut = #"(?m)^\s*(breakfast|brunch|lunch|dinner|supper) (at (?![0-9]|noon\b|midnight\b)\p{L}|with\b|out\b|reservation\b)|\b(breakfast|brunch|lunch|dinner|supper) (?:is )?(?:catered|provided|included)\b|\bcatered (breakfast|brunch|lunch|dinner|supper)\b"#
+        let explicitMeal = text.range(of: mealOut, options: .regularExpression)
+            .map { String(text[$0]) } ?? ""
+        let reservation = title.range(of: #"^reservation(?: (?:at|for)\b|$)"#, options: .regularExpression) != nil
+        let provided = has(["food provided", "meals provided"])
+        let namedPotluck = has(["potluck", "pot luck"])
+        let dateNight = has(["date night"])
+        guard !explicitMeal.isEmpty || reservation || provided || namedPotluck || dateNight else { return r }
+
+        if explicitMeal.contains("breakfast") { r.out = .breakfast }
+        else if explicitMeal.contains("lunch") { r.out = .lunch }
+        else if explicitMeal.contains("brunch") { r.out = hour < 11 && e.allDay != true ? .breakfast : .lunch }
+        else if explicitMeal.contains("dinner") || explicitMeal.contains("supper") || dateNight { r.out = .dinner }
+        else if e.allDay != true {
+            r.out = hour < 11 ? .breakfast : hour < 15 ? .lunch : hour >= 16 ? .dinner : nil
         }
-        if has(["breakfast"]) { r.out = .breakfast }
-        else if has(["lunch", "catered"]) && hour < 16 { r.out = .lunch }
-        else if has(["brunch"]) { r.out = hour < 11 ? .breakfast : .lunch }
-        else if has(["dinner", "supper", "date night"]) { r.out = .dinner }
-        else { r.out = hour < 11 ? .breakfast : hour < 15 ? .lunch : hour >= 16 ? .dinner : nil }
         return r
     }
 
@@ -64,12 +73,19 @@ enum EventRead {
     }
 
     /// What Grandma did about an event, for its detail sheet
-    static func explain(_ e: BusyBlock, busy: Bool) -> String? {
+    static func explain(_ e: BusyBlock, busy: Bool, mealIsPlanned: Bool?) -> String? {
         let r = read(e)
-        if let slot = r.out { return "You're eating out, so I left \(slot.rawValue.lowercased()) off the plan and the list." }
         if r.potluck { return "It's a potluck. I can suggest a dish to bring that you have most of." }
+        if let slot = r.out {
+            let meal = slot.rawValue.lowercased()
+            switch mealIsPlanned {
+            case true?: return "This looks like eating out. \(slot.rawValue) is still on your plan."
+            case false?: return "This looks like eating out. There's no \(meal) on your plan for that day."
+            case nil: return "This looks like eating out for \(meal)."
+            }
+        }
         if r.hosting { return "You have people over. Ask me for a dish that feeds a crowd." }
-        if busy { return "It makes the day busy, so meals that day are quick or made ahead." }
+        if busy { return "This is a busy day, so I look for quick or make-ahead meals." }
         return nil
     }
 }

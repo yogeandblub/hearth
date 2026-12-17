@@ -233,6 +233,7 @@ struct HouseholdScreen: View {
                     fact("BUSY NIGHTS", p.busyDays.isEmpty ? "None" : p.busyDays.sorted().map { Days.names[$0] }.joined(separator: ", "))
                     fact("LOVES", p.likes.isEmpty ? "Anything" : p.likes.map(label).joined(separator: ", "))
                     fact("KEEPS OFF THE TABLE", p.avoid.isEmpty ? "Nothing" : p.avoid.map(label).joined(separator: ", "))
+                    fact("DOES NOT LIKE", (p.dislikes ?? []).isEmpty ? "Nothing yet" : (p.dislikes ?? []).map(label).joined(separator: ", "))
                     if !p.notes.isEmpty { fact("NOTES", p.notes.joined(separator: "\n")) }
                 }
             }

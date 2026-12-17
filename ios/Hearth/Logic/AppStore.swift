@@ -52,6 +52,7 @@ final class AppStore {
     private(set) var data: Data
     var chatOpen = false
     var chatDraft = ""
+    private(set) var chatRequestID: UUID?
     var calendarNeedsReconnect = false
 
     init() {
@@ -152,11 +153,28 @@ final class AppStore {
      * so the replaced ingredient leaves the list. Already have it: it goes in the pantry, so the recipe
      * shows it at home. Need to buy it: it joins the list like any missing ingredient.
      */
-    func substitute(_ ingredient: String, with name: String, recipes: [String], needToBuy: Bool) {
-        var sub = Substitution(ingredient: ingredient, with: name, recipes: recipes)
+    func substitute(_ ingredient: String, with name: String, recipes: [String], needToBuy: Bool) -> Bool {
+        guard let planner else { return false }
+        let planned = Set(Week.allCases.flatMap { plan($0).flatMap { $0 }.map(\.recipeId) })
+        let affected = Catalog.recipes.filter { recipe in
+            planned.contains(recipe.id) && (recipes.isEmpty || recipes.contains(recipe.id))
+                && recipe.ingredients.contains { $0.key == ingredient }
+        }
+        guard !affected.isEmpty else { return false }
+
+        let hasStrictRestrictions = !(planner.profile.allergies ?? []).isEmpty
+            || !Diets.blocked(planner.profile.diet).isEmpty || planner.profile.diet == "other"
+        let matched = Catalog.ingredientKey(matching: name, exact: hasStrictRestrictions)
+        guard !hasStrictRestrictions || matched != nil else { return false }
+        var sub = Substitution(ingredient: ingredient, with: name, recipes: recipes, key: matched)
         sub.key = sub.substituteKey
+        guard sub.substituteKey != ingredient,
+              !planner.blockedFoods.contains(sub.substituteKey) else { return false }
+        let updated = (data.substitutions ?? []).filter { $0.ingredient != ingredient } + [sub]
+        guard affected.allSatisfy({ !planner.avoided(Catalog.substituted($0, using: updated)) }) else { return false }
+
         mutate { d in
-            d.substitutions = (d.substitutions ?? []).filter { $0.ingredient != ingredient } + [sub]
+            d.substitutions = updated
             if !needToBuy, let key = sub.key, !d.pantry.contains(where: { $0.key == key }) {
                 let expires = Catalog.shelfLife(key).map { Calendar.current.date(byAdding: .day, value: $0, to: .now)! }
                 d.pantry.append(PantryItem(key: key, name: name.capitalizedFirst, expires: expires))
@@ -164,6 +182,7 @@ final class AppStore {
                 d.substitutions = (d.substitutions ?? []).filter { $0.ingredient != ingredient } + [sub]
             }
         }
+        return true
     }
 
     func undoSubstitution(_ ingredient: String) {
@@ -250,7 +269,7 @@ final class AppStore {
         guard let before = data.profile else { return nil }
         var p = before
         change(&p)
-        defer { applyProfile(p) }
+        if before != p { applyProfile(p) }
         return ProfileUndo(before: before, after: p)
     }
 
@@ -295,6 +314,19 @@ final class AppStore {
 
     // MARK: Calendar
 
+    func hasPlannedMeal(_ slot: Slot, on date: Date) -> Bool? {
+        guard profile != nil, let at = EventRead.place(date) else { return nil }
+        return plan(at.week)[at.day].contains { $0.slot == slot }
+    }
+
+    func calendarExplanation(for event: BusyBlock) -> String? {
+        let busy = event.takesTime && EventRead.place(event.start).map {
+            household?.busy[$0.week]?.contains($0.day) == true
+        } == true
+        let mealOnPlan = EventRead.read(event).out.flatMap { hasPlannedMeal($0, on: event.start) }
+        return EventRead.explain(event, busy: busy, mealIsPlanned: mealOnPlan)
+    }
+
     /// A new calendar reading (or nil to disconnect). Busy nights change, so next week is redrafted
     /// unless it's already approved; this week's busy nights surface as suggestions on Today.
     func syncCalendar(_ calendar: CalendarSync?) {
@@ -321,12 +353,27 @@ final class AppStore {
 
     // MARK: Plan
 
-    /// A swap Grandma offered in chat and the household accepted: changed like any swap, and remembered
-    /// so Plan can point it out
-    func grandmaSwap(_ week: Week, _ day: Int, _ slot: Slot, _ recipeId: String) {
+    /// Re-check a chat card against its original slot and the current household before applying it.
+    func chatSwapProblem(_ week: Week, _ day: Int, _ slot: Slot, _ recipeId: String, expected: SwapSnapshot?) -> String? {
+        guard (0..<7).contains(day), Days.isEditable(week, day),
+              let expected, expected.weekStart == Days.weekStart, expected.weekStart == data.weekStart,
+              plan(week)[day].first(where: { $0.slot == slot })?.recipeId == expected.recipeId else {
+            return "This meal has changed. Ask Grandma for a fresh swap."
+        }
+        guard let planner, Catalog.recipes.contains(where: { $0.id == recipeId }),
+              let recipe = Catalog.recipe(recipeId), Planner.fits(recipe, slot), !planner.avoided(recipe),
+              expected.recipeId != recipeId else {
+            return "This recipe no longer fits this meal or your household. Ask Grandma for another."
+        }
+        return nil
+    }
+
+    func grandmaSwap(_ week: Week, _ day: Int, _ slot: Slot, _ recipeId: String, expected: SwapSnapshot?) -> Bool {
+        guard chatSwapProblem(week, day, slot, recipeId, expected: expected) == nil else { return false }
         let change = planChange(Approval.Effect(week: week, day: day, slot: slot, recipeId: recipeId))
         let updated = Self.place(plan(week), day, slot, recipeId)
         mutate { d in d.weeks[week] = updated; Self.note(change, in: &d) }
+        return true
     }
 
     var grandmaChanges: [PlanChange] { data.grandmaChanges ?? [] }
@@ -413,10 +460,22 @@ final class AppStore {
         mutate { d in for i in items where !d.list.contains(i) { d.list.append(i) } }
     }
     func removeFromList(_ item: String) { mutate { d in d.list.removeAll { $0 == item }; d.checked.removeAll { $0 == item } } }
-    func toggleChecked(_ item: String) {
-        mutate { d in if d.checked.contains(item) { d.checked.removeAll { $0 == item } } else { d.checked.append(item); d.bump(.basketed) } }
+    func putInBasket(_ item: Planner.ListItem) {
+        guard !data.checked.contains(item.name) else { return }
+        mutate { d in
+            d.checked.append(item.name)
+            d.bump(.basketed)
+            if let key = item.dealKey, !d.clipped.contains(key) {
+                d.clipped.append(key)
+                d.bump(.clipped)
+            }
+        }
     }
-    func clip(_ key: String) { mutate { d in if !d.clipped.contains(key) { d.clipped.append(key); d.bump(.clipped) } } }
+
+    func returnFromBasket(_ name: String) {
+        guard data.checked.contains(name) else { return }
+        mutate { $0.checked.removeAll { $0 == name } }
+    }
 
     // MARK: Pantry
 
@@ -467,6 +526,7 @@ final class AppStore {
     func startFreshChatIfIdle(_ now: Date = .now) {
         if let last = data.lastChatAt, now.timeIntervalSince(last) < Self.chatIdleReset { return }
         guard !data.messages.isEmpty else { return }
+        chatRequestID = nil
         mutate { $0.messages = []; $0.lastChatAt = nil }
     }
 
@@ -479,6 +539,7 @@ final class AppStore {
      */
     func openChat(_ draft: String = "", from context: String) {
         if context != data.chatContext {
+            chatRequestID = nil
             mutate { d in
                 d.messages = []
                 d.chatContext = context
@@ -505,6 +566,71 @@ final class AppStore {
                      replies: ["Halal", "Kosher", "Gluten-free", "Low-carb"]))
     }
 
+    func beginChatRequest(_ message: Message) {
+        chatRequestID = message.id
+        push(message)
+    }
+
+    func finishChatRequest(_ id: UUID) {
+        if chatRequestID == id { chatRequestID = nil }
+    }
+
+    /// Attach swap snapshots and apply tool changes only while the original conversation owns the request.
+    func completeChatRequest(_ id: UUID, reply: GrandmaAgent.Reply, weekStart: Date, plans: [Week: WeekPlan]) {
+        guard chatRequestID == id else { return }
+        finishChatRequest(id)
+        var message = reply.message
+        message.cards = message.cards.compactMap { card in
+            if case .learned = card { return nil }
+            guard case let .swap(id, week, day, slot, note, done, _) = card else { return card }
+            guard (0..<7).contains(day) else { return nil }
+            let plan = plans[week] ?? []
+            let previous = plan.indices.contains(day) ? plan[day].first { $0.slot == slot }?.recipeId : nil
+            return .swap(recipeId: id, week: week, day: day, slot: slot, note: note, done: done,
+                         expected: SwapSnapshot(weekStart: weekStart, recipeId: previous))
+        }
+        if let change = reply.learned, let undo = updateProfile(change) {
+            if !undo.isEmpty { message.cards.append(.saved(facts: undo.facts, undo: undo, undone: false)) }
+            let addedDislikes = undo.addedDislikes ?? []
+            if !addedDislikes.isEmpty {
+                let foods = andList(addedDislikes.map { $0.replacingOccurrences(of: "-", with: " ").lowercased() })
+                let confirmation: String
+                if data.nextApproved {
+                    if data.proposedThisWeek != nil {
+                        confirmation = "I'll remember you don't like \(foods) and keep it out of future plans. Next week is already approved, so I haven't changed it. A change for this week is waiting for your OK on Today."
+                    } else {
+                        confirmation = "I'll remember you don't like \(foods) and keep it out of future plans. Next week is already approved, so I haven't changed it."
+                    }
+                } else if data.proposedThisWeek != nil {
+                    confirmation = "Next week's plan now leaves out \(foods), and I'll remember you don't like it. A change for this week is waiting for your OK on Today."
+                } else {
+                    confirmation = "I've updated next week's plan to leave out \(foods), and I'll remember you don't like it."
+                }
+                let text = message.text.lowercased()
+                let planStatusConfirmed = data.nextApproved ? text.contains("approved")
+                    : data.proposedThisWeek != nil ? (text.contains("today") || text.contains("approval") || text.contains("your ok"))
+                    : (text.contains("updated") || text.contains("redrafted") || text.contains("plan now"))
+                let alreadyConfirmed = text.contains("remember") && planStatusConfirmed && addedDislikes.allSatisfy {
+                    text.contains($0.lowercased()) || text.contains($0.replacingOccurrences(of: "-", with: " ").lowercased())
+                }
+                if !alreadyConfirmed { message.text = message.text.trimmingCharacters(in: .whitespacesAndNewlines) + " " + confirmation }
+            }
+        }
+        var refusedSwap = false
+        for swap in reply.ingredientSwaps {
+            if substitute(swap.ingredient, with: swap.name, recipes: swap.recipes, needToBuy: swap.needToBuy) {
+                message.cards.append(.substituted(ingredient: swap.ingredient, with: swap.name, added: swap.needToBuy, undone: false))
+            } else {
+                refusedSwap = true
+            }
+        }
+        if refusedSwap {
+            message.text = "I couldn't apply one or more substitutions to your current plan and household. Ask me for another option."
+            message.replies = nil
+        }
+        push(message)
+    }
+
     func push(_ m: Message) {
         mutate { d in
             d.messages.append(m)
@@ -517,7 +643,7 @@ final class AppStore {
         mutate { d in
             guard let m = d.messages.firstIndex(where: { $0.id == messageId }), index < d.messages[m].cards.count else { return }
             switch d.messages[m].cards[index] {
-            case let .swap(id, w, day, slot, note, _): d.messages[m].cards[index] = .swap(recipeId: id, week: w, day: day, slot: slot, note: note, done: true)
+            case let .swap(id, w, day, slot, note, _, expected): d.messages[m].cards[index] = .swap(recipeId: id, week: w, day: day, slot: slot, note: note, done: true, expected: expected)
             case .approveWeek: d.messages[m].cards[index] = .approveWeek(done: true)
             case let .listAdd(items, _): d.messages[m].cards[index] = .listAdd(items: items, done: true)
             case let .saved(f, u, _): d.messages[m].cards[index] = .saved(facts: f, undo: u, undone: true)
@@ -528,6 +654,7 @@ final class AppStore {
     }
 
     func reset() {
+        chatRequestID = nil
         if data.calendar?.source == .google { Task { await GoogleCalendar.disconnect() } }
         for file in data.photos.values { try? FileManager.default.removeItem(at: Self.dir.appending(path: file)) }
         mutate { $0 = Data() }

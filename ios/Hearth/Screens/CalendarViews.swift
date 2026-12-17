@@ -3,6 +3,8 @@ import SwiftUI
 
 /// The calendar at the top of Plan: connect Google Calendar (or a sample), see when it last synced, refresh, disconnect
 struct CalendarCard: View {
+    /// Onboarding keeps the connector actions without the longer explanation.
+    var showsExplanation = true
     @Environment(AppStore.self) private var store
     @Environment(\.webAuthenticationSession) private var webAuth
     @State private var working = false
@@ -58,8 +60,10 @@ struct CalendarCard: View {
     private var notConnected: some View {
         VStack(alignment: .leading, spacing: Space.l) {
             Label("Your calendar", systemImage: "calendar").font(.hearthHeadline).foregroundStyle(Color.hearthInk)
-            Text("Grandma reads your events (titles, times, places and descriptions) to plan around them: quick meals on busy days, nothing to cook when you're eating out, a dish for a potluck. They stay on your phone, and go to Grandma's chat when you talk to her.")
-                .font(.hearthBody).foregroundStyle(Color.hearthInk).fixedSize(horizontal: false, vertical: true)
+            if showsExplanation {
+                Text("Grandma reads your events (titles, times, places and descriptions) to plan around them: quick meals on busy days, nothing to cook when you're eating out, a dish for a potluck. They stay on your phone, and go to Grandma's chat when you talk to her.")
+                    .font(.hearthBody).foregroundStyle(Color.hearthInk).fixedSize(horizontal: false, vertical: true)
+            }
             // Labels stay on one line: side by side when they fit, stacked when they don't
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.m) { connectButtons }

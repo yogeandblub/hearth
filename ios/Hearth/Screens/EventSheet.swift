@@ -17,8 +17,6 @@ struct EventSheet: View {
 
     var body: some View {
         let reading = EventRead.read(event)
-        let at = EventRead.place(event.start)
-        let busy = event.takesTime && at.map { store.household?.busy[$0.week]?.contains($0.day) ?? false } == true
         NavigationStack {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.xl) {
@@ -36,7 +34,7 @@ struct EventSheet: View {
                         Text(notes).font(.hearthBody).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
                 }
-                if let why = EventRead.explain(event, busy: busy) {
+                if let why = store.calendarExplanation(for: event) {
                     Divider().overlay(Color.hearthLine)
                     HStack(alignment: .top, spacing: Space.m) {
                         GrandmaView().frame(width: 36)

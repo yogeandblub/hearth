@@ -17,7 +17,7 @@ extension Planner {
                 let when = day == today ? "today" : Days.names[day]
                 out.append(Approval(
                     id: "out-\(day)-\(m.slot.rawValue)",
-                    text: "Your calendar has \(event) \(when == "today" ? "today" : "on \(when)"), so you're eating out. Take the \(r.name.lowercased()) off \(when == "today" ? "today's" : "\(when)'s") \(m.slot.rawValue.lowercased())? Its groceries leave the list too.",
+                    text: "Your calendar has \(event) \(when == "today" ? "today" : "on \(when)"), so you're eating out. Take the \(r.name.lowercased()) off \(when == "today" ? "today's" : "\(when)'s") \(m.slot.rawValue.lowercased())? I'll update the grocery list.",
                     action: "Take it off",
                     effect: .init(week: .this, day: day, slot: m.slot, recipeId: "")))
             }
@@ -103,7 +103,7 @@ extension Planner {
             let key = Catalog.ingredientKey(matching: name)
             let lower = name.lowercased()
             let deal = key.flatMap(Catalog.deal) ?? Catalog.deals.first { lower.contains($0.key.replacingOccurrences(of: "-", with: " ")) }
-            return ListItem(name: name, key: key, price: deal.flatMap { Catalog.prices[$0.key] }, save: deal?.amount ?? 0,
+            return ListItem(name: name, key: key, price: Catalog.estimatedPrice(key ?? deal?.key), save: deal?.amount ?? 0,
                             deal: deal?.save, store: deal?.store, dealKey: deal?.key)
         }
         let sections = [

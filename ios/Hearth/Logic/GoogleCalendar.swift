@@ -5,11 +5,10 @@ import Security
 import SwiftUI
 
 /**
- * Reads busy times from Google Calendar so Grandma plans quick dinners on busy nights (web: src/lib/gcal.ts).
+ * Reads the primary Google Calendar so Grandma can plan around events.
  *
- * The household signs in with Google in a secure browser sheet and grants free/busy access only:
- * Grandma sees when they are busy, never what the events are. OAuth 2.0 for installed apps with PKCE,
- * talking to Google directly. iOS OAuth clients have no secret, so nothing goes through the Worker.
+ * The household grants read-only event access via installed-app OAuth with PKCE.
+ * Sign-in and calendar sync talk to Google directly. Chat can include the cached event details.
  * The refresh token is kept in the Keychain; access tokens live in memory only.
  */
 enum GoogleConfig {
@@ -52,7 +51,7 @@ enum CalendarError: LocalizedError {
         switch self {
         case .notSetUp: "Google Calendar isn't set up in this build yet."
         case .cancelled: "The Google window was closed before connecting."
-        case .signedOut: "Google signed Hearth out. Connect again to keep your calendar in sync."
+        case .signedOut: "Google signed Kitchenfolk out. Connect again to keep your calendar in sync."
         case let .google(message): message
         }
     }
@@ -282,8 +281,18 @@ enum BusyNights {
         func at(_ h: Int) -> Date { cal.date(bySettingHour: h, minute: 0, second: 0, of: day)! }
         let blocks = blocks.filter(\.takesTime)
         let morning = blocks.contains { $0.start < at(9) && $0.end > at(7) }
-        let worked = blocks.reduce(0.0) { sum, b in sum + max(0, min(b.end, at(18)).timeIntervalSince(max(b.start, at(8)))) }
-        return isBusyEvening(blocks, on: day) || morning || worked >= 6 * 3600
+        if morning || isBusyEvening(blocks, on: day) { return true }
+        let workStart = at(8), workEnd = at(18)
+        var countedThrough = workStart
+        var worked: TimeInterval = 0
+        for block in blocks.sorted(by: { $0.start < $1.start }) {
+            let from = max(block.start, countedThrough)
+            let to = min(block.end, workEnd)
+            guard to > from else { continue }
+            worked += to.timeIntervalSince(from)
+            countedThrough = to
+        }
+        return worked >= 6 * 3600
     }
 
     /// The blocks that touch one day, cut to that day

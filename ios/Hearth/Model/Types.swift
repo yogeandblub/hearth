@@ -77,6 +77,7 @@ struct Profile: Codable, Hashable {
     var table: [String]? = nil // who's eating, from onboarding: "kids", "picky", "allergies"; nil on older saves
     var allergies: [String]? = nil // `Allergies` group ids, ingredient keys, or typed words; never planned
     var diet: String? = nil // "vegetarian", "pescatarian" or "vegan" (`Diets`); strict like allergies
+    var dislikes: [String]? = nil // foods they don't enjoy; kept separate from strict avoids and allergies
 }
 
 /// Everything the planning logic needs to know about the household
@@ -109,10 +110,16 @@ struct Approval: Codable, Hashable, Identifiable {
     var clip: String? // deal key
 }
 
+/// The week and meal a chat swap was proposed for, including an originally empty slot.
+struct SwapSnapshot: Codable, Hashable {
+    let weekStart: Date
+    let recipeId: String?
+}
+
 /// An action card under one of Grandma's chat messages
 enum Card: Codable, Hashable {
     case recipe(recipeId: String, week: Week, day: Int, slot: Slot?, note: String?)
-    case swap(recipeId: String, week: Week, day: Int, slot: Slot, note: String?, done: Bool)
+    case swap(recipeId: String, week: Week, day: Int, slot: Slot, note: String?, done: Bool, expected: SwapSnapshot? = nil)
     case approveWeek(done: Bool)
     case listAdd(items: [String], done: Bool)
     case learned(facts: [String])
@@ -131,6 +138,7 @@ enum Card: Codable, Hashable {
 struct ProfileUndo: Codable, Hashable {
     var addedLikes: [String] = [], removedLikes: [String] = []
     var addedAvoid: [String] = [], removedAvoid: [String] = []
+    var addedDislikes: [String]? = nil, removedDislikes: [String]? = nil // optional so saved chat actions from older app versions still decode
     var addedNotes: [String] = [], removedNotes: [String] = []
     var ratings: [String: Int?] = [:] // the rating before, nil if there wasn't one
     var busyMinutes: Int?, budget: Int?, people: Int?, busyDays: [Int]?
@@ -143,6 +151,8 @@ struct ProfileUndo: Codable, Hashable {
         removedLikes = before.likes.filter { !after.likes.contains($0) }
         addedAvoid = after.avoid.filter { !before.avoid.contains($0) }
         removedAvoid = before.avoid.filter { !after.avoid.contains($0) }
+        addedDislikes = (after.dislikes ?? []).filter { !(before.dislikes ?? []).contains($0) }
+        removedDislikes = (before.dislikes ?? []).filter { !(after.dislikes ?? []).contains($0) }
         addedNotes = after.notes.filter { !before.notes.contains($0) }
         removedNotes = before.notes.filter { !after.notes.contains($0) }
         for (id, r) in after.ratings where before.ratings[id] != r { ratings[id] = before.ratings[id] }
@@ -165,6 +175,7 @@ struct ProfileUndo: Codable, Hashable {
         let word = { (k: String) in k.replacingOccurrences(of: "-", with: " ").capitalizedFirst }
         var out = addedLikes.map { "Likes \(word($0))" } + removedLikes.map { "No longer: \(word($0).lowercased())" }
         out += addedAvoid.map { "Avoids \(word($0).lowercased())" } + removedAvoid.map { "Eats \(word($0).lowercased()) again" }
+        out += (addedDislikes ?? []).map { "Does not like \(word($0).lowercased())" } + (removedDislikes ?? []).map { "Likes \(word($0).lowercased()) again" }
         for (id, _) in ratings { if let r = Catalog.recipe(id), after.ratings[id] == 5 { out.append("Loves \(r.name.lowercased())") } }
         if busyMinutes != nil { out.append("Busy nights: \(after.busyMinutes) minutes at most") }
         if busyDays != nil { out.append(after.busyDays.isEmpty ? "No busy days" : "Busy on \(after.busyDays.sorted().map { Days.names[$0] }.joined(separator: ", "))") }
@@ -184,6 +195,10 @@ struct ProfileUndo: Codable, Hashable {
         p.likes += removedLikes.filter { !p.likes.contains($0) }
         p.avoid.removeAll { addedAvoid.contains($0) }
         p.avoid += removedAvoid.filter { !p.avoid.contains($0) }
+        var dislikes = p.dislikes ?? []
+        dislikes.removeAll { (addedDislikes ?? []).contains($0) }
+        dislikes += (removedDislikes ?? []).filter { !dislikes.contains($0) }
+        p.dislikes = dislikes.isEmpty ? nil : dislikes
         p.notes.removeAll { addedNotes.contains($0) }
         p.notes += removedNotes.filter { !p.notes.contains($0) }
         for (id, old) in ratings where p.ratings[id] == after.ratings[id] { p.ratings[id] = old }
@@ -235,7 +250,7 @@ struct Message: Codable, Hashable, Identifiable {
     enum From: String, Codable { case agent, you }
     var id = UUID()
     let from: From
-    let text: String
+    var text: String
     var cards: [Card] = []
     /// Grandma's suggested answers to this message, shown as chips under the chat (optional so old saves load)
     var replies: [String]? = nil

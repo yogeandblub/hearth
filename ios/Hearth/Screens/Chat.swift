@@ -4,7 +4,7 @@ import SwiftUI
 struct ChatScreen: View {
     @Environment(AppStore.self) private var store
     @State private var text = ""
-    @State private var thinking = false
+    private var thinking: Bool { store.chatRequestID != nil }
     @State private var voice = VoiceInput()
     @FocusState private var focused: Bool
 
@@ -88,7 +88,7 @@ struct ChatScreen: View {
 
     private var voiceProblem: some View {
         Text(voice.status == .denied
-             ? "To talk to Grandma, allow the microphone and speech recognition for Hearth in Settings."
+             ? "To talk to Grandma, allow the microphone and speech recognition for Kitchenfolk in Settings."
              : "Voice isn't available right now. You can still type.")
             .font(.hearthCaption).foregroundStyle(Color.hearthInk)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -144,44 +144,29 @@ struct ChatScreen: View {
         }
     }
 
-    /// Saves what Grandma learned, and gives her "saved to your household" card the means to undo it
-    private func applying(_ reply: GrandmaAgent.Reply) -> Message {
-        guard let change = reply.learned, let undo = store.updateProfile(change) else { return reply.message }
-        var message = reply.message
-        // The card lists what really changed (not what the model said it saved); nothing new, no card
-        message.cards = message.cards.compactMap { card in
-            if case .learned = card { return undo.isEmpty ? nil : .saved(facts: undo.facts, undo: undo, undone: false) }
-            return card
-        }
-        if !undo.isEmpty && !message.cards.contains(where: { if case .saved = $0 { true } else { false } }) {
-            message.cards.append(.saved(facts: undo.facts, undo: undo, undone: false))
-        }
-        return message
-    }
-
     private func send(_ value: String) {
         let q = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty, !thinking, let profile = store.profile else { return }
+        guard !q.isEmpty, !thinking, store.profile != nil else { return }
         voice.stop()
         voice.clear()
-        store.push(Message(from: .you, text: q))
+        let request = Message(from: .you, text: q)
+        let plans = store.data.weeks
+        let weekStart = store.data.weekStart
+        store.beginChatRequest(request)
+        let history = store.data.messages
         text = ""
         store.chatDraft = ""
-        thinking = true
         Task {
-            defer { thinking = false }
+            defer { store.finishChatRequest(request.id) }
+            let reply: GrandmaAgent.Reply
             do {
-                // The model, through the Hearth Worker
-                let reply = try await GrandmaAgent.ask(history: store.data.messages, store: store)
-                store.push(applying(reply))
+                reply = try await GrandmaAgent.ask(history: history, store: store, requestID: request.id)
             } catch {
-                // Offline or the server is down: the rule-based Grandma, which still learns simple preferences
-                if let learned = GrandmaRules.learn(q, profile) {
-                    store.push(applying(learned))
-                } else {
-                    store.push(GrandmaRules.respond(q, store))
-                }
+                guard store.chatRequestID == request.id, let profile = store.profile else { return }
+                reply = GrandmaRules.learn(q, profile)
+                    ?? GrandmaAgent.Reply(message: GrandmaRules.respond(q, store), learned: nil)
             }
+            store.completeChatRequest(request.id, reply: reply, weekStart: weekStart, plans: plans)
         }
     }
 }
@@ -211,14 +196,22 @@ struct ActionCard: View {
             .sheet(isPresented: $pickingStores) { StoresScreen() }
         case let .recipe(id, week, day, slot, note):
             recipeCard(id, RecipeRoute(recipeId: id, week: week, day: day, slot: slot), note: note) { EmptyView() }
-        case let .swap(id, week, day, slot, note, done):
-            recipeCard(id, RecipeRoute(recipeId: id, week: week, day: day, slot: slot), note: note ?? "\(Days.label(week, day)) \(slot.rawValue.lowercased())") {
-                Button(done ? "Swapped in" : "Swap in") {
-                    store.grandmaSwap(week, day, slot, id)
-                    store.markCardDone(messageId, index)
+        case let .swap(id, week, day, slot, note, done, expected):
+            let validDay = (0..<7).contains(day)
+            let routeDay = validDay ? day : Days.today
+            let routeNote = validDay ? "\(Days.label(week, day)) \(slot.rawValue.lowercased())" : nil
+            recipeCard(id, RecipeRoute(recipeId: id, week: week, day: routeDay, slot: slot), note: note ?? routeNote) {
+                if !done, let problem = store.chatSwapProblem(week, day, slot, id, expected: expected) {
+                    Text(problem).font(.hearthCaption).foregroundStyle(Color.hearthInk)
+                } else {
+                    Button(done ? "Swapped in" : "Swap in") {
+                        if store.grandmaSwap(week, day, slot, id, expected: expected) {
+                            store.markCardDone(messageId, index)
+                        }
+                    }
+                    .buttonStyle(HearthButtonStyle(kind: done ? .secondary : .primary, fullWidth: true))
+                    .disabled(done)
                 }
-                .buttonStyle(HearthButtonStyle(kind: done ? .secondary : .primary, fullWidth: true))
-                .disabled(done)
             }
         case let .approveWeek(done):
             let approved = done || store.data.nextApproved

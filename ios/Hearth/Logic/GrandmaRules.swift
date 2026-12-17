@@ -7,6 +7,7 @@ enum GrandmaRules {
     /// Grandma's hello for where the chat was opened, and the chips that answer it
     static func hello(for context: String?) -> String {
         switch page(context) {
+        case "calendar": "Hello, dear. Want to see how this event fits your meal plan?"
         case "plan": "Hello, dear. Want to change anything in the plan?"
         case "list": "Hello, dear. Anything I can help with for the shopping?"
         case "pantry": "Hello, dear. What shall we do with what's in the kitchen?"
@@ -16,6 +17,7 @@ enum GrandmaRules {
 
     static func starters(for context: String?) -> [String] {
         switch page(context) {
+        case "calendar": ["How does this affect my meals?", "Is a meal still planned?"]
         case "plan": ["Swap a meal this week", "Quicker meals on busy days", "More vegetarian dinners", "Plan next week"]
         case "list": ["What do I still need to buy?", "Any more coupons?", "I'd rather not buy something", "Keep it under budget"]
         case "pantry": ["Use up what's spoiling", "What can I cook with what I have?", "I just did a big shop"]
@@ -87,26 +89,36 @@ enum GrandmaRules {
         let t = input.lowercased()
         let word = { (k: String) in has(t, "\\b\(k.replacingOccurrences(of: "-", with: "[ -]"))s?\\b") }
         let negative = has(t, #"\b(no|don'?t|do not|hate|avoid|allergic|can'?t|never|not a fan)\b"#)
+        let strict = has(t, #"\b(allerg\w*|avoid|never|can'?t|cannot)\b"#)
         let positive = has(t, #"\b(love|like|enjoy|fan of|favou?rite|into)\b"#)
         let likes = positive && !negative ? Catalog.tasteOptions.filter(word) : []
-        let avoid = negative ? Catalog.avoidOptions.filter(word) : []
+        let foodOptions = (Catalog.avoidOptions + Catalog.baseRecipes.flatMap { $0.ingredients.map(\.key) }).uniqued()
+        let mentioned = negative ? foodOptions.filter { key in
+            word(key) || Catalog.ingredientName(key).map { name in
+                has(t, #"\b"# + NSRegularExpression.escapedPattern(for: name.lowercased()) + #"\b"#)
+            } == true
+        } : []
+        let avoid = strict ? mentioned : []
+        let dislikes = negative && !strict ? mentioned : []
         let minutes = t.firstMatch(#"(\d{2})\s*min"#).flatMap(Int.init)
         let budget = t.firstMatch(#"\$\s?(\d{2,3})"#).flatMap(Int.init)
         var facts: [String] = []
         facts += likes.map { "Likes \($0.replacingOccurrences(of: "-", with: " "))" }
         facts += avoid.map { "Avoids \($0.replacingOccurrences(of: "-", with: " "))" }
+        facts += dislikes.map { "Does not like \($0.replacingOccurrences(of: "-", with: " "))" }
         let setsMinutes = minutes != nil && has(t, "busy|weeknight|night|time|cook")
         let setsBudget = budget != nil && has(t, "budget|spend|week")
         if setsMinutes { facts.append("Busy nights: \(minutes!) minutes at most") }
         if setsBudget { facts.append("Budget $\(budget!) a week") }
         guard !facts.isEmpty else { return nil }
         let next = p.likes.isEmpty && likes.isEmpty ? "What do you love to eat?"
-            : p.avoid.isEmpty && avoid.isEmpty ? "Anything you avoid or are allergic to?"
+            : p.avoid.isEmpty && (p.dislikes ?? []).isEmpty && avoid.isEmpty && dislikes.isEmpty ? "Anything you avoid or are allergic to?"
             : !setsMinutes && p.busyMinutes == 30 ? "How many minutes can you cook on a busy weeknight?"
             : "I've redrafted next week with that in mind."
         return GrandmaAgent.Reply(message: Message(from: .agent, text: "Got it. \(next)", cards: [.learned(facts: facts)]), learned: { p in
             for l in likes where !p.likes.contains(l) { p.likes.append(l) }
             for a in avoid where !p.avoid.contains(a) { p.avoid.append(a) }
+            if !dislikes.isEmpty { p.dislikes = ((p.dislikes ?? []) + dislikes).uniqued() }
             if setsMinutes { p.busyMinutes = minutes! }
             if setsBudget { p.budget = budget! }
         })
@@ -117,6 +129,12 @@ enum GrandmaRules {
         let t = input.lowercased()
         let today = Days.today
         let say = { (text: String, cards: [Card]) in Message(from: .agent, text: text, cards: cards) }
+
+        if let context = store.data.chatContext, context.hasPrefix("calendar:"),
+           starters(for: context).contains(where: { $0.lowercased() == t }),
+           let event = store.data.calendar?.blocks.first(where: { "calendar:\($0.id)" == context }) {
+            return say(store.calendarExplanation(for: event) ?? "I don't see a meal change for this event.", [])
+        }
 
         if has(t, "approve|looks good|sign off") {
             if store.data.nextApproved { return say("Next week is already approved. Your list and coupons are ready.", []) }

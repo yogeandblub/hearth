@@ -182,7 +182,7 @@ struct StoreFinder: View {
         searching = true
         defer { searching = false }
         guard let here = await locator.current() else {
-            problem = "I couldn't get your location. Check that Hearth may use it in Settings, or type an address or town instead."
+            problem = "I couldn't get your location. Check that Kitchenfolk may use it in Settings, or type an address or town instead."
             return
         }
         near = await Self.placeName(here) ?? "you"

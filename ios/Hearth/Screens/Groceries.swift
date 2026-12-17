@@ -3,16 +3,21 @@ import SwiftUI
 /**
  * The grocery list, built from the plan. A plain page (not a system List, which clipped the numbers at
  * the top as they scrolled): the numbers sit flat on the page, each section's groceries in a card.
- * Ticking an item puts it in the basket and it leaves the list; the basket sits at the bottom, folded.
+ * Tapping an item checks it off and sends it to the floating basket. The basket opens its own sheet.
  * A discounted item carries its coupon right underneath it; ticking the item clips it, and the coupon
  * pops out with what you saved (`SavedPop`).
  */
 struct ListScreen: View {
     @Environment(AppStore.self) private var store
     @State private var newItem = ""
-    /// Ticked a moment ago: shown ticked briefly before it leaves the list
-    @State private var leaving: Set<String> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var basketOpen = false
+    @State private var basketTarget: CGRect?
+    @State private var basketHeight: CGFloat = 52
+    @State private var listFrame: CGRect = .zero
+    @State private var titleFrames: [String: CGRect] = [:]
+    @State private var flights: [GroceryFlight] = []
+    @State private var arrivals = 0
     /// Where each coupon is on screen, so the saving can pop out right in front of it
     @State private var couponFrames: [String: CGRect] = [:]
     @State private var pop: SavedPop.Moment?
@@ -32,12 +37,12 @@ struct ListScreen: View {
     @State private var hinting = false
 
     var body: some View {
+        let groceries = store.groceries
+        let checked = Set(store.data.checked)
         NavigationStack(path: $path) {
             Group {
-                if let list = store.groceries {
-                    let checked = Set(store.data.checked)
+                if let list = groceries {
                     let toBuy = list.all.filter { !checked.contains($0.name) }
-                    let inBasket = list.all.filter { checked.contains($0.name) }
                     let firstDeal = toBuy.first { $0.dealKey != nil }
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -71,7 +76,7 @@ struct ListScreen: View {
                                                         }
                                                             .tourSpot(item.id == toBuy.first?.id ? "list.item" : nil)
                                                             .id(item.id)
-                                                            .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .move(edge: .leading))))
+                                                            .transition(.asymmetric(insertion: .opacity, removal: rowRemoval))
                                                         if item.id != items.last?.id { Divider().overlay(Color.hearthLine) }
                                                     }
                                                     if items.isEmpty {
@@ -88,12 +93,12 @@ struct ListScreen: View {
                                     }
                                 }
 
-                                if !inBasket.isEmpty { basket(inBasket) }
                             }
                             .padding(.horizontal, Metrics.gutter)
                             .padding(.top, Space.s)
-                            .padding(.bottom, Space.xxl)
+                            .padding(.bottom, basketHeight + Space.xxl)
                         }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listFrame = $0 }
                         .scrollDismissesKeyboard(.interactively)
                         // Short lists don't bounce into empty space under the content
                         .scrollBounceBehavior(.basedOnSize)
@@ -111,6 +116,37 @@ struct ListScreen: View {
             .overlay {
                 if let pop { SavedPop(moment: pop) { if self.pop?.id == pop.id { self.pop = nil } }.id(pop.id) }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if let groceries {
+                    let inBasket = groceries.all.filter { checked.contains($0.name) }
+                    let inFlight = Set(flights.map(\.name))
+                    GroceryBasketButton(count: inBasket.filter { !inFlight.contains($0.name) }.count,
+                                        arrivals: arrivals, targetChanged: { basketTarget = $0 }) {
+                        flights.removeAll()
+                        basketOpen = true
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { basketHeight = $0 }
+                    .padding(.trailing, Metrics.gutter)
+                    .padding(.bottom, Space.s)
+                }
+            }
+            .overlay {
+                if let basketTarget, !reduceMotion {
+                    ForEach(flights) { flight in
+                        GroceryFlightView(flight: flight, destination: CGPoint(x: basketTarget.midX, y: basketTarget.midY)) {
+                            finishFlight(flight)
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $basketOpen) {
+                GroceryBasketSheet()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sensoryFeedback(.success, trigger: store.data.purchases?.count ?? 0)
+            .onDisappear { flights.removeAll() }
+            .onChange(of: reduceMotion) { _, reduced in if reduced { flights.removeAll() } }
             .navigationTitle("List")
             // Our own header (title, search to add) so adding stays pinned while the list scrolls
             .toolbar(.hidden, for: .navigationBar)
@@ -118,7 +154,7 @@ struct ListScreen: View {
             .recipeDestinations()
             .task {
                 // Show the swipe once: the first row slides left to peek at "Why", then settles back
-                guard !swipeHinted, store.groceries?.all.isEmpty == false else { return }
+                guard !reduceMotion, !swipeHinted, store.groceries?.all.isEmpty == false else { return }
                 try? await Task.sleep(for: .milliseconds(900))
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.7)) { hinting = true }
                 try? await Task.sleep(for: .milliseconds(900))
@@ -135,7 +171,7 @@ struct ListScreen: View {
                 if let typed = DebugLaunch.value("search") { newItem = typed } // `-search "<text>"`: suggestions as if typed
                 // `-pay YES` puts the first three groceries in the basket and pays for them
                 if DebugLaunch.flag("pay"), let items = store.groceries?.all.prefix(3) {
-                    for item in items { store.toggleChecked(item.name) }
+                    for item in items { store.putInBasket(item) }
                     store.checkout()
                 }
                 guard let name = DebugLaunch.value("tick"), let item = store.groceries?.all.first(where: { $0.name == name }) else { return }
@@ -162,39 +198,47 @@ struct ListScreen: View {
     private func cost(_ items: [Planner.ListItem]) -> Double { items.reduce(0) { $0 + max(0, ($1.price ?? 0) - saving($1)) } }
     private func saved(_ items: [Planner.ListItem]) -> Double { items.reduce(0) { $0 + saving($1) } }
 
-    /// Tick: it shows ticked for a moment, then goes into the basket and leaves the list
+    private var rowRemoval: AnyTransition {
+        reduceMotion ? .opacity : .offset(x: -GroceryFlight.slideDistance).combined(with: .opacity)
+    }
+
+    /// The basket and coupon are saved together. The moving label is only visual feedback.
     private func tick(_ item: Planner.ListItem) {
-        guard !leaving.contains(item.name) else { return }
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { _ = leaving.insert(item.name) }
-        // On sale: the coupon clips itself, and pops out with what you saved
-        if let key = item.dealKey, let deal = item.deal, !store.data.clipped.contains(key) {
-            store.clip(key)
-            if let frame = couponFrames[key] {
-                pop = SavedPop.Moment(dealKey: key, deal: deal, store: item.store ?? "the store", amount: item.save, frame: frame)
-            }
+        guard !store.data.checked.contains(item.name) else { return }
+        if !reduceMotion, basketTarget != nil, let frame = titleFrames[item.name],
+           listFrame.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+            let start = CGPoint(x: max(listFrame.minX + Space.xl, frame.midX - GroceryFlight.slideDistance), y: frame.midY)
+            flights.append(GroceryFlight(name: item.name, start: start))
+        } else {
+            arrivals += 1
         }
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            withAnimation(.snappy) {
-                store.toggleChecked(item.name)
-                leaving.remove(item.name)
-            }
+        if let key = item.dealKey, let deal = item.deal, !store.data.clipped.contains(key),
+           let frame = couponFrames[key] {
+            pop = SavedPop.Moment(dealKey: key, deal: deal, store: item.store ?? "the store", amount: item.save, frame: frame)
+        }
+        withAnimation(.easeOut(duration: GroceryFlight.slideDuration)) {
+            store.putInBasket(item)
         }
     }
 
+    private func finishFlight(_ flight: GroceryFlight) {
+        guard flights.contains(where: { $0.id == flight.id }) else { return }
+        withAnimation(.easeOut(duration: 0.16)) { flights.removeAll { $0.id == flight.id } }
+        arrivals += 1
+    }
+
     private func row(_ item: Planner.ListItem, own: Bool, firstDeal: Bool) -> some View {
-        let on = leaving.contains(item.name)
-        return HStack(alignment: .top, spacing: Space.m) {
-            Image(systemName: on ? "checkmark.circle.fill" : "circle")
+        HStack(alignment: .top, spacing: Space.m) {
+            Image(systemName: "circle")
                 .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(on ? Palette.mint : Color.hearthInk)
-                .contentTransition(.symbolEffect(.replace))
-                .sensoryFeedback(.impact(weight: .light), trigger: on)
+                .foregroundStyle(Color.hearthInk)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(item.name).font(.hearthBody.weight(.semibold)).strikethrough(on).foregroundStyle(Color.hearthInk)
+                    Text(item.name).font(.hearthBody.weight(.semibold)).foregroundStyle(Color.hearthInk)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { titleFrames[item.name] = $0 }
+                        .onDisappear { titleFrames[item.name] = nil }
                     Spacer(minLength: Space.s)
                     if own {
                         Button { withAnimation(.snappy) { store.removeFromList(item.name) } } label: {
@@ -214,19 +258,18 @@ struct ListScreen: View {
                 if let deal = item.deal, let key = item.dealKey {
                     CouponTicket(dealKey: key, deal: deal, store: item.store ?? "the store")
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { couponFrames[key] = $0 }
-                        .opacity(on ? 0 : 1) // it's popping out in front
                         .padding(.top, Space.xs)
                         .tourSpot(firstDeal ? "list.coupons" : nil)
                 }
             }
         }
         .padding(.vertical, Space.m)
-        .opacity(on ? 0.6 : 1)
         // The whole row ticks it off (the x on your own items is its own button)
         .contentShape(Rectangle())
         .onTapGesture { tick(item) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { tick(item) }
         .accessibilityHint(item.dealKey != nil ? "Puts it in the basket and clips its coupon" : "Puts it in the basket")
         .accessibilityAction(named: "Put in the basket") { tick(item) }
         .accessibilityAction(named: "Why it's on the list") { path.append(GroceryRoute(name: item.name)) }
@@ -268,7 +311,6 @@ struct ListScreen: View {
         )
     }
 
-    /// What's already in the basket, folded away; tap one to take it back out
     // MARK: Stores
 
     /// Where the coupons come from, and a way to pick or change stores
@@ -306,53 +348,6 @@ struct ListScreen: View {
             if !items.isEmpty { out.append(Planner.ListSection(id: "store:\(other)", title: "At \(other)", items: items)) }
         }
         return out
-    }
-
-    private func basket(_ items: [Planner.ListItem]) -> some View {
-        VStack(alignment: .leading, spacing: Space.m) {
-            Button { withAnimation(.snappy) { basketOpen.toggle() } } label: {
-                HStack {
-                    Label("In the basket", systemImage: "basket.fill").font(.hearthHeadline)
-                    Text("\(items.count)").font(.hearthHeadline).monospacedDigit()
-                    Spacer()
-                    Image(systemName: "chevron.down").font(.caption.weight(.bold)).rotationEffect(.degrees(basketOpen ? 180 : 0))
-                }
-                .foregroundStyle(Color.hearthInk)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(basketOpen ? "Open" : "Folded")
-            if basketOpen {
-                CardSurface {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(items) { item in
-                            Button { withAnimation(.snappy) { store.toggleChecked(item.name) } } label: {
-                                HStack(spacing: Space.m) {
-                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 26, weight: .semibold)).foregroundStyle(Palette.mint)
-                                    Text(item.name).font(.hearthBody).strikethrough()
-                                    Spacer()
-                                }
-                                .foregroundStyle(Color.hearthInk)
-                                .padding(.vertical, Space.s)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(item.name), in the basket")
-                            .accessibilityHint("Puts it back on the list")
-                        }
-                    }
-                }
-                .transition(.opacity)
-            }
-            // In the basket isn't bought yet. Paying is what tells Grandma it's home: into the pantry it goes
-            Button { withAnimation(.snappy) { store.checkout() } } label: {
-                Label("I've paid for these", systemImage: "creditcard.fill")
-            }
-            .buttonStyle(HearthButtonStyle(kind: .primary, fullWidth: true))
-            .sensoryFeedback(.success, trigger: store.data.purchases?.count ?? 0)
-            Text("Grandma moves them into your pantry, so recipes know they're home, and counts the spend toward this week's budget.")
-                .font(.hearthCaption).foregroundStyle(Color.hearthInk)
-        }
     }
 
     /// Pinned under the title: add your own things, and hear about any coupon Grandma finds for them

@@ -55,7 +55,7 @@ struct OnboardingScreen: View {
         .onAppear {
             if let existing = store.profile { p = existing }
             else if let draft = store.data.onboarding { p = draft.profile; step = min(draft.step, steps.count - 1) }
-            if ![60, 80, 100, 120, 150, 200].contains(p.budget) { otherBudget = "\(p.budget)" }
+            if !GroceryBudgetField.presets.contains(p.budget) { otherBudget = "\(p.budget)" }
         }
         // Every answer is saved as it's given, so closing the app mid-way picks up at the same question
         .onChange(of: p) { store.saveOnboardingDraft(step: step, profile: p) }
@@ -203,36 +203,21 @@ struct OnboardingScreen: View {
                         }
                     }
                 }
-                CalendarCard()
+                CalendarCard(showsExplanation: false)
             }
         case .budget:
-            let presets = [60, 80, 100, 120, 150, 200]
             VStack(alignment: .leading, spacing: Space.xxl) {
                 LazyVGrid(columns: grid, spacing: Space.m) {
-                    ForEach(presets, id: \.self) { b in
+                    ForEach(GroceryBudgetField.presets, id: \.self) { b in
                         choice(on: p.budget == b && otherBudget.isEmpty, title: "$\(b)", number: true, spoken: "\(b) dollars a week") {
                             p.budget = b; otherBudget = ""
                         }
                     }
                 }
-                HStack(spacing: Space.s) {
-                    Text("$").font(.hearthHeadline)
-                    TextField("Another amount", text: $otherBudget)
-                        .font(.hearthHeadline)
-                        .keyboardType(.numberPad)
-                        .focused($typing)
-                        .onChange(of: otherBudget) {
-                            let digits = otherBudget.filter(\.isNumber)
-                            if digits != otherBudget { otherBudget = digits }
-                            if let n = Int(digits), n > 0 { p.budget = min(n, 2000) }
-                        }
-                }
-                .padding(.horizontal, Space.l).frame(minHeight: 56)
-                .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
-                    .fill(otherBudget.isEmpty ? Color.hearthCard : Color.hearthAction.opacity(0.12)))
-                .softShadow(0.6)
-                Text("Stores never ring up exactly on budget, so I'll aim for it and tell you if a week comes in a little over or under.")
-                    .font(.hearthBody)
+                GroceryBudgetField(amount: $otherBudget, focus: $typing)
+                    .onChange(of: otherBudget) {
+                        if let amount = Int(otherBudget), amount > 0 { p.budget = min(amount, GroceryBudgetField.maximum) }
+                    }
             }
         }
     }

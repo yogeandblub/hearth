@@ -9,18 +9,30 @@ import Foundation
 enum GrandmaAgent {
     static let endpoint = URL(string: "https://hearth.cdantonio-portfolio.workers.dev/api/chat")!
 
-    struct Reply { let message: Message; let learned: ((inout Profile) -> Void)? }
+    struct IngredientSwap {
+        let ingredient: String
+        let name: String
+        let recipes: [String]
+        let needToBuy: Bool
+    }
+
+    struct Reply {
+        let message: Message
+        let learned: ((inout Profile) -> Void)?
+        var ingredientSwaps: [IngredientSwap] = []
+    }
 
     static let persona = """
-    You are Grandma, the warm, practical kitchen agent inside Hearth, a meal-planning app. You plan the household's meals each week, keep the grocery list, track what's in the pantry and what's about to spoil, and find coupons. The household approves anything that changes the plan or spends money.
+    You are Grandma, the warm, practical kitchen agent inside Kitchenfolk, a meal-planning app. You plan the household's meals each week, keep the grocery list, track what's in the pantry and what's about to spoil, and find coupons. The household approves anything that changes the plan or spends money.
 
     Onboarding was kept short on purpose, so getting to know the household is your job. Early on, ask one easy question at a time (never a list of questions) about: what they love to eat, what they avoid or are allergic to, who is at the table (kids, picky eaters; skip this if the household's `table` already says), allergies (the household's `allergies` are strict: never suggest a dish containing one, and they cover whole families, e.g. dairy means milk, cheese, yogurt and butter), how much time they have on weeknights, and their grocery budget. Weave questions into normal help rather than interrogating. Whenever they tell you something lasting about themselves, call update_profile right away.
 
     Keep replies short: one to three sentences, plain words, no emoji, no markdown. Only suggest recipes from the recipe book (tools take their ids), but in what you write always call a dish by its name ("black bean tacos with lime slaw"), never its id. Always write a reply to the user, even when you call tools.
 
     The household's answers (how many people, kids or picky eaters, allergies, diet, which meals, busy nights, weeknight minutes, budget) can all be changed through update_profile when they tell you. A diet (vegetarian, pescatarian, vegan) is strict like an allergy: set it with diet, don't list avoids for it. Saving changes the plan by itself: next week is redrafted at once (unless approved), and if the rest of this week no longer fits, Today asks them to OK a redraft. So after saving, say that next week is updated and, if this week is affected, that it's waiting for their OK on Today. Never offer to redo a week yourself.
+    When they say they don't like or enjoy a food (and do not describe an allergy or a strict restriction), save it with update_profile.add_dislikes, not add_avoid. Dislikes are remembered separately from allergies and strict avoids, and future plans leave them out. After saving a new dislike, tell them that the plan has been updated and that you'll remember they don't like that food; if this week's plan needs approval, say so clearly.
     Busy days (busy_days) cover the whole day: on them breakfast and lunch take 10 minutes or are made ahead, and dinner fits their busy-night minutes or is a batch dish cooked at the weekend that only needs warming. Today reminds them what to prep: overnight oats the night before (they need 6 hours in the fridge), snacks that keep and batch dinners on Saturday or Sunday. When they ask when to prep, say that.
-    You can see their calendar events with descriptions (under Calendar). Use them to make choices and say why, naming the event: a meal they eat out is already left off the plan (don't plan it); for a potluck, suggest a dish to bring from the recipe book that they have most of, and offer to add what's missing; with guests coming, suggest a dish that feeds more and offer the swap; on a late or packed day, suggest a quicker or made-ahead meal. If an event's notes mention food (catered, a dish to bring, a dietary need), act on it. Never read their events back in full unless asked; mention only what matters for the food.
+    You can see their calendar events with descriptions (under Calendar). Use them to make choices and say why, naming the event: if an event looks like eating out, check the plan before saying a meal is absent. If it's still planned, ask before changing it; for a potluck, suggest a dish to bring from the recipe book that they have most of, and offer to add what's missing; with guests coming, suggest a dish that feeds more and offer the swap; on a late or packed day, suggest a quicker or made-ahead meal. If an event's notes mention food (catered, a dish to bring, a dietary need), act on it. Never read their events back in full unless asked; mention only what matters for the food.
     Coupons come only from the stores they picked; with none picked there are no coupons, and the top of the List has Find stores.
 
     If the household's diet is "other", they follow a diet the app has no button for: ask what it is (one easy question) unless the notes already say, then save what it rules out with update_profile (avoid, and a short note such as "Halal: no pork or alcohol"). Coupons come from the stores they shop at (in the context); when they shop at several, say which store has the deal.
@@ -36,20 +48,25 @@ enum GrandmaAgent {
 
     // MARK: The model
 
-    static func ask(history: [Message], store: AppStore) async throws -> Reply {
-        guard let planner = store.planner else { throw URLError(.cancelled) }
+    static func ask(history: [Message], store: AppStore, requestID: UUID) async throws -> Reply {
+        guard store.chatRequestID == requestID, let planner = store.planner else { throw URLError(.cancelled) }
         let system: [String: Any] = ["role": "system", "content": persona + "\n\n" + context(store, planner)]
-        var messages = [system] + fitted(history, after: system)
+        let messages = [system] + fitted(history, after: system)
 
         var reply = try await post(["messages": messages, "tools": tools])
+        guard store.chatRequestID == requestID else { throw CancellationError() }
         var calls = reply["tool_calls"] as? [[String: Any]] ?? []
         var text = (reply["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // Models sometimes answer with tool calls only. Report the calls back and ask for the reply to the user.
         if text.isEmpty && !calls.isEmpty {
             let results: [[String: Any]] = calls.map { c in
                 let name = (c["function"] as? [String: Any])?["name"] as? String ?? ""
-                return ["role": "tool", "tool_call_id": c["id"] as? String ?? "",
-                        "content": name == "suggest_replies" ? "Shown as reply buttons." : name == "substitute_ingredient" ? "Done: the grocery list is updated." : name.hasPrefix("propose") || name == "suggest_recipes" ? "Shown to the user as cards they can tap." : "Saved."]
+                let status = switch name {
+                case "suggest_replies": "These are reply button suggestions."
+                case "substitute_ingredient", "update_profile": "The app will check this request before applying it. Do not say it has already been applied."
+                default: "The app will check whether this proposal can be shown as a card."
+                }
+                return ["role": "tool", "tool_call_id": c["id"] as? String ?? "", "content": status]
             }
             reply = try await post(["messages": messages + [["role": "assistant", "content": NSNull(), "tool_calls": calls]] + results])
             text = (reply["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -57,31 +74,37 @@ enum GrandmaAgent {
             calls += reply["tool_calls"] as? [[String: Any]] ?? []
         }
 
+        guard store.chatRequestID == requestID else { throw CancellationError() }
+        return decode(calls: calls, text: text, nextApproved: store.data.nextApproved)
+    }
+
+    static func decode(calls: [[String: Any]], text replyText: String, nextApproved: Bool) -> Reply {
+        var text = replyText
         var cards: [Card] = []
         var replies: [String]?
-        var learned: ((inout Profile) -> Void)?
+        var changes: [(inout Profile) -> Void] = []
+        var swaps: [IngredientSwap] = []
+        let offeredRecipes = Set(Catalog.recipes.map(\.id))
         for c in calls {
             guard let f = c["function"] as? [String: Any], let name = f["name"] as? String else { continue }
             let a = (f["arguments"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
             switch name {
             case "update_profile":
-                let (change, facts) = profileChange(a)
-                learned = change
-                if !facts.isEmpty { cards.append(.learned(facts: facts)) }
+                changes.append(profileChange(a))
             case "suggest_recipes":
-                for id in (a["recipe_ids"] as? [String] ?? []).filter({ Catalog.recipe($0) != nil }).prefix(3) {
+                for id in (a["recipe_ids"] as? [String] ?? []).filter(offeredRecipes.contains).prefix(3) {
                     cards.append(.recipe(recipeId: id, week: .this, day: Days.today, slot: nil, note: a["note"] as? String))
                 }
             case "propose_swap":
-                guard let w = (a["week"] as? String).flatMap(Week.init), let day = a["day"] as? Int,
+                guard let w = (a["week"] as? String).flatMap(Week.init), let day = a["day"] as? Int, (0..<7).contains(day),
                       let slot = (a["slot"] as? String).flatMap(Slot.init) else { break }
-                for id in (a["recipe_ids"] as? [String] ?? []).filter({ Catalog.recipe($0) != nil }).prefix(3) {
+                for id in (a["recipe_ids"] as? [String] ?? []).filter(offeredRecipes.contains).prefix(3) {
                     cards.append(.swap(recipeId: id, week: w, day: day, slot: slot, note: nil, done: false))
                 }
             case "propose_list_add":
                 if let items = a["items"] as? [String], !items.isEmpty { cards.append(.listAdd(items: items, done: false)) }
             case "propose_approve_next_week":
-                if !store.data.nextApproved { cards.append(.approveWeek(done: false)) }
+                if !nextApproved { cards.append(.approveWeek(done: false)) }
             case "suggest_replies":
                 let r = (a["replies"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty && $0.count <= 40 }
@@ -90,18 +113,21 @@ enum GrandmaAgent {
                 guard let key = a["ingredient"] as? String, Catalog.ingredientName(key) != nil,
                       let with = (a["substitute"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !with.isEmpty else { break }
                 let buy = a["need_to_buy"] as? Bool ?? false
-                let recipes = (a["recipe_ids"] as? [String] ?? []).filter { Catalog.recipe($0) != nil }
-                store.substitute(key, with: with, recipes: recipes, needToBuy: buy)
-                cards.append(.substituted(ingredient: key, with: with, added: buy, undone: false))
+                let recipes = a["recipe_ids"] as? [String] ?? []
+                swaps.append(IngredientSwap(ingredient: key, name: with, recipes: recipes, needToBuy: buy))
             default: break
             }
         }
-        if text.isEmpty { text = cards.isEmpty ? "Sorry, I lost my train of thought. Could you say that again?" : "Here you go." }
+        if text.isEmpty { text = cards.isEmpty && changes.isEmpty && swaps.isEmpty ? "Sorry, I lost my train of thought. Could you say that again?" : "Here you go." }
         // If she ends on a question about a known topic, the chips answer that question, whatever the model chose
         if let last = text.split(separator: "\n").last.map(String.init), let topic = GrandmaRules.topicReplies(to: lastSentence(last)) {
             replies = topic
         }
-        return Reply(message: Message(from: .agent, text: text, cards: cards, replies: replies), learned: learned)
+        let learned: ((inout Profile) -> Void)? = changes.isEmpty ? nil : { profile in
+            for change in changes { change(&profile) }
+        }
+        return Reply(message: Message(from: .agent, text: text, cards: cards, replies: replies),
+                     learned: learned, ingredientSwaps: swaps)
     }
 
     private static func lastSentence(_ text: String) -> String {
@@ -138,29 +164,25 @@ enum GrandmaAgent {
         return json
     }
 
-    /// Turns update_profile arguments into a change to the profile, plus plain-words facts for the "learned" card
-    private static func profileChange(_ a: [String: Any]) -> ((inout Profile) -> Void, [String]) {
+    /// Turns update_profile arguments into a change. The saved card describes the resulting profile diff.
+    private static func profileChange(_ a: [String: Any]) -> (inout Profile) -> Void {
         let strs = { (k: String) in a[k] as? [String] ?? [] }
         let ints = { (k: String) in a[k] as? [Int] }
         let num = { (k: String) in (a[k] as? NSNumber)?.intValue }
-        var facts = strs("add_likes").map { "Likes \($0.replacingOccurrences(of: "-", with: " "))" }
-            + strs("add_avoid").map { "Avoids \($0.replacingOccurrences(of: "-", with: " "))" }
-            + strs("loved_recipes").compactMap { Catalog.recipe($0).map { "Loves \($0.name.lowercased())" } }
-        if let m = num("busy_minutes") { facts.append("Busy nights: \(m) minutes at most") }
-        if let d = ints("busy_days") { facts.append("Busy on \(d.filter { (0..<7).contains($0) }.map { Days.names[$0] }.joined(separator: ", "))") }
-        if let b = num("budget") { facts.append("Budget $\(b) a week") }
-        if let p = num("people") { facts.append("Cooking for \(p)") }
-        facts += strs("notes")
-        let change: (inout Profile) -> Void = { p in
+        return { p in
             func merge(_ base: [String], _ add: [String], _ remove: [String]) -> [String] {
                 var out = base; for x in add where !out.contains(x) { out.append(x) }; return out.filter { !remove.contains($0) }
             }
             p.likes = merge(p.likes, strs("add_likes"), strs("remove_likes"))
             p.avoid = merge(p.avoid, strs("add_avoid"), strs("remove_avoid"))
+            let addDislikes = strs("add_dislikes"), removeDislikes = strs("remove_dislikes")
+            if !addDislikes.isEmpty || !removeDislikes.isEmpty {
+                p.dislikes = merge(p.dislikes ?? [], addDislikes, removeDislikes)
+            }
             for id in strs("loved_recipes") { p.ratings[id] = 5 }
             p.notes = merge(p.notes, strs("notes"), [])
             if let m = num("busy_minutes") { p.busyMinutes = m }
-            if let d = ints("busy_days") { p.busyDays = d }
+            if let d = ints("busy_days") { p.busyDays = d.filter { (0..<7).contains($0) }.uniqued() }
             if let b = num("budget") { p.budget = b }
             if let n = num("people") { p.people = n }
             if let meals = a["meals"] as? [String] {
@@ -175,7 +197,6 @@ enum GrandmaAgent {
             }
             if let diet = a["diet"] as? String { p.diet = diet == "none" ? nil : diet }
         }
-        return (change, facts)
     }
 
     /// The household's events from now to the end of next week, one per line, with what Grandma read in each
@@ -190,7 +211,10 @@ enum GrandmaAgent {
             var line = "- \(when): \(e.title ?? "Busy")"
             if let place = e.location, !place.isEmpty { line += " (at \(place))" }
             if let notes = e.notes, !notes.isEmpty { line += ". Notes: \(notes.replacingOccurrences(of: "\n", with: " ").prefix(300))" }
-            if let slot = r.out { line += " [eating out: \(slot.rawValue.lowercased()) left off the plan]" }
+            if let slot = r.out {
+                let status = store.hasPlannedMeal(slot, on: e.start).map { $0 ? "still on the plan" : "not on the plan" }
+                line += " [looks like eating out for \(slot.rawValue.lowercased())\(status.map { ", " + $0 } ?? "")]"
+            }
             if r.potluck { line += " [potluck: they bring a dish]" }
             if r.hosting { line += " [guests coming]" }
             if e.free == true { line += " [marked free]" }
@@ -254,7 +278,9 @@ enum GrandmaAgent {
             fn("update_profile", "Save something lasting you learned about the household. Lists are merged with what is already known.", [
                 "add_likes": ["type": "array", "items": ["type": "string", "enum": Catalog.tasteOptions]],
                 "add_avoid": ["type": "array", "items": ["type": "string", "enum": Catalog.avoidOptions], "description": "Ingredients or styles never to plan"],
+                "add_dislikes": ["type": "array", "items": ["type": "string"], "description": "Foods the household does not enjoy; store these separately from strict avoids and allergies"],
                 "remove_likes": strings, "remove_avoid": strings,
+                "remove_dislikes": strings,
                 "loved_recipes": recipeIds,
                 "busy_minutes": ["type": "number", "description": "Longest cook time on a busy night"],
                 "busy_days": ["type": "array", "items": ["type": "integer", "minimum": 0, "maximum": 6], "description": "Busy days every week, 0 = Monday. Replaces the current list."],

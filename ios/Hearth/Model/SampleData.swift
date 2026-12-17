@@ -72,6 +72,10 @@ enum Catalog {
         "cucumber": 1, "cabbage": 2, "limes": 2.5, "mushrooms": 3, "apples": 3, "peanut-butter": 3.5, "carrots": 1.5, "tomatoes": 1.8, "chickpeas": 1.1, "yogurt": 4.5, "honey": 6, "tofu": 2.5, "broccoli": 2, "lentils": 2, "corn": 1.2, "basil": 2.5, "celery": 2, "flour": 2.5, "sugar": 2.5, "butter": 4.5,
     ]
 
+    static func estimatedPrice(_ key: String?) -> Double {
+        key.flatMap { prices[$0] } ?? 3
+    }
+
     private static func i(_ key: String, _ name: String, _ qty: String) -> RecipeIngredient { RecipeIngredient(key: key, name: name, qty: qty) }
 
     /// The recipe book: the sample recipes plus any of Grandma's secret recipes the household unlocked
@@ -307,9 +311,9 @@ enum Catalog {
 
     /// A recipe with the household's substitutions made: the ingredient swapped, and the name and steps
     /// rewritten ("Miso-glazed tofu and rice", "brush the glaze over the tofu")
-    static func adapted(_ r: Recipe) -> Recipe { scaled(substituted(r)) }
+    static func adapted(_ r: Recipe) -> Recipe { scaled(substituted(r, using: substitutions)) }
 
-    private static func substituted(_ r: Recipe) -> Recipe {
+    static func substituted(_ r: Recipe, using substitutions: [Substitution]) -> Recipe {
         let subs = substitutions.filter { s in s.covers(r.id) && r.ingredients.contains { $0.key == s.ingredient } }
         guard !subs.isEmpty else { return r }
         var name = r.name, steps = r.steps, ingredients = r.ingredients, tags = r.tags
@@ -403,12 +407,17 @@ enum Catalog {
         recipes.lazy.flatMap(\.ingredients).first { $0.key == key }?.name
     }
     /// The ingredient key a typed word means ("mushroom", "Spinach", "soy sauce"), if any recipe uses it
-    static func ingredientKey(matching text: String) -> String? {
-        let t = text.lowercased().trimmingCharacters(in: .whitespaces)
+    static func ingredientKey(matching text: String, exact: Bool = false) -> String? {
+        let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.count > 2 else { return nil }
-        return recipes.lazy.flatMap(\.ingredients).first { i in
+        let ingredients = (baseRecipes + secretRecipes).lazy.flatMap(\.ingredients)
+        let match = ingredients.first {
+            $0.name.lowercased() == t || $0.key == t || $0.key.replacingOccurrences(of: "-", with: " ") == t
+        }
+        if exact || match != nil { return match?.key }
+        return ingredients.first { i in
             let name = i.name.lowercased(), key = i.key.replacingOccurrences(of: "-", with: " ")
-            return name == t || key == t || name.hasPrefix(t) || key.hasPrefix(t) || t.hasPrefix(key)
+            return name.hasPrefix(t) || key.hasPrefix(t) || t.hasPrefix(key)
         }?.key
     }
     static func deal(_ key: String) -> Deal? { deals.first { $0.key == key } }

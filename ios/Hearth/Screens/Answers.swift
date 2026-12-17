@@ -12,8 +12,22 @@ struct AnswersScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var p: Profile
     @State private var typed = ""
+    @State private var customBudget: String
+    @FocusState private var budgetFocused: Bool
 
-    init(profile: Profile) { _p = State(initialValue: profile) }
+    init(profile: Profile) {
+        _p = State(initialValue: profile)
+        _customBudget = State(initialValue: GroceryBudgetField.presets.contains(profile.budget) ? "" : String(profile.budget))
+    }
+
+    private var answersToSave: Profile? {
+        guard !customBudget.isEmpty else { return p }
+        guard let amount = Int(customBudget),
+              (1...GroceryBudgetField.maximum).contains(amount) || amount == store.profile?.budget else { return nil }
+        var answers = p
+        answers.budget = amount
+        return answers
+    }
 
     private let columns = [GridItem(.flexible(), spacing: Space.m), GridItem(.flexible(), spacing: Space.m)]
     private let three = Array(repeating: GridItem(.flexible(), spacing: Space.m), count: 3)
@@ -70,24 +84,42 @@ struct AnswersScreen: View {
                     question("How long can you cook on a busy night?", columns: columns) {
                         ForEach([15, 20, 30, 45], id: \.self) { m in tile("\(m) min", on: p.busyMinutes == m) { p.busyMinutes = m } }
                     }
-                    question("What's your weekly grocery budget?", columns: three) {
-                        ForEach([60, 80, 100, 120, 150, 200], id: \.self) { b in tile("$\(b)", on: p.budget == b, big: true) { p.budget = b } }
+                    VStack(alignment: .leading, spacing: Space.m) {
+                        question("What's your weekly grocery budget?", columns: three) {
+                            ForEach(GroceryBudgetField.presets, id: \.self) { amount in
+                                tile("$\(amount)", on: p.budget == amount && customBudget.isEmpty, big: true) {
+                                    budgetFocused = false
+                                    p.budget = amount
+                                    customBudget = ""
+                                }
+                            }
+                        }
+                        GroceryBudgetField(amount: $customBudget, focus: $budgetFocused)
+                        if answersToSave == nil {
+                            Text("Enter a weekly budget from $1 to $2,000.")
+                                .font(.hearthCaption).foregroundStyle(Color.hearthBusy)
+                        }
+                        Text("Stores never ring up exactly on budget, so I'll aim for it and tell you if a week comes in a little over or under.")
+                            .font(.hearthCaption).foregroundStyle(Color.hearthInk)
                     }
-                    Text("Stores never ring up exactly on budget, so I'll aim for it and tell you if a week comes in a little over or under.")
-                        .font(.hearthCaption).foregroundStyle(Color.hearthInk)
-                        .padding(.top, -Space.xxl)
                 }
                 .padding(.horizontal, Metrics.gutter)
                 .padding(.top, Space.s).padding(.bottom, Space.xxl)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.hearthBackground)
             .navigationTitle("Your answers")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(Color.hearthInk) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { store.changeAnswers(p); dismiss() }.fontWeight(.semibold).tint(Color.hearthInk)
-                        .disabled(p == store.profile)
+                    Button("Save") {
+                        guard let answersToSave else { return }
+                        store.changeAnswers(answersToSave)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold).tint(Color.hearthInk)
+                    .disabled(answersToSave == nil || answersToSave == store.profile)
                 }
             }
         }
