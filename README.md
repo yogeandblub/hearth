@@ -1,4 +1,4 @@
-# Kitchenfolk (formerly Hearth)
+# Kitchenfolk
 
 A meal-planning app with a kitchen agent, Grandma, who plans your meals every day and every week, writes the grocery list and finds the deals. You approve anything that spends money or changes the week; it does the rest.
 
