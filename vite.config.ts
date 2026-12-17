@@ -2,8 +2,8 @@ import { cloudflare } from '@cloudflare/vite-plugin'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// cloudflare() runs worker/index.ts inside the dev server (so /api/chat works locally with the key
-// from .env.local) and builds the site as one Cloudflare Worker with static assets.
+// cloudflare() runs Grandma's API Worker inside the local Vite server, so /api/chat uses the key
+// from .env.local during prototype development. The web app itself is not deployed to Cloudflare.
 export default defineConfig({
   plugins: [react(), cloudflare()],
 })

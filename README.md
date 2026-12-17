@@ -2,7 +2,7 @@
 
 A meal-planning app with a kitchen agent, Grandma, who plans your meals every day and every week, writes the grocery list and finds the deals. You approve anything that spends money or changes the week; it does the rest.
 
-**Live:** https://hearth.cdantonio-portfolio.workers.dev
+The native iPhone app is the active product. The React web app remains as a local prototype and is not hosted publicly.
 
 ## Ownership and license
 
@@ -24,7 +24,7 @@ Third-party software, sample photography, and other externally sourced materials
 
 ## Kitchenfolk for iPhone (in progress)
 
-Kitchenfolk is the native SwiftUI iPhone app in `ios/`, formerly named Hearth. The website stays live for now because its Worker also serves Grandma's chat.
+Kitchenfolk is the native SwiftUI iPhone app in `ios/`, formerly named Hearth. The web app is a local prototype; Grandma's chat API remains on Cloudflare for the iPhone app.
 
 - Open `ios/Kitchenfolk.xcodeproj` in Xcode 26 and run the `Kitchenfolk` scheme on an iPhone simulator. It targets iOS 18 and up, iPhone only.
 - `ios/Hearth/DesignSystem/` holds the colours (built from Grandma's indigo and magenta), type (SF Pro only) and soft surfaces. `Components/` holds the kit: buttons, chips, cards, recipe photos, Grandma's achievement stickers and their burst, the week strip, grocery rows and chat bubbles. Your kitchen holds a sticker book of 14 stickers earned from what the household does; up to five are shown off around the household avatar. `Grandma/` draws her natively from the same artwork as the web version.
@@ -50,13 +50,11 @@ OPENAI_MODEL=gpt-6.2-sol   # optional
 OPENAI_REASONING_EFFORT=low   # optional: low, medium, high, xhigh
 ```
 
-Without a key the chat falls back to simple built-in replies. For Google Calendar, add `VITE_GOOGLE_CLIENT_ID=...` (an OAuth client ID with the site's address as an authorised origin); without it the app offers a sample calendar.
+Without a key the chat falls back to simple built-in replies. For Google Calendar in the local web prototype, add `VITE_GOOGLE_CLIENT_ID=...` (an OAuth client ID with `http://localhost:5173` as an authorised origin); without it the app offers a sample calendar.
 
 ## How it's built
 
 - React, Vite, TypeScript and react-router. Mock recipes, pantry and deals in `src/data/mock.ts`.
 - Shared state in `src/state/store.tsx`, saved in the browser's localStorage.
-- Hosted on Cloudflare as one Worker (`cloudflare.config.ts`): the built site is served as static files, and `worker/index.ts` handles `/api/chat`, which forwards to OpenAI (model `gpt-6.2-sol`, set in `cloudflare.config.ts`) with the key kept as a Cloudflare secret. It uses the Responses API, because current models only take tools there, and translates to and from the simpler message format the app sends. `npm run dev` runs the same Worker locally.
-- Pushing to `main` deploys through `.github/workflows/deploy.yml`. It needs the repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` and the variable `SITE_URL`. The old GitHub Pages address only forwards to the live site.
-- The app was called Agent Grandma until December 2026. The old address, agent-grandma.cdantonio-portfolio.workers.dev, is now a tiny separate Worker in `legacy-redirect/` that sends visitors to the same page on the new address. Deploy it by hand from that folder with `npm install && npx cf deploy`; the workflow leaves it alone.
+- The React/Vite web app is an undeployed prototype. Grandma's `/api/chat` backend remains a Cloudflare Worker (`cloudflare.config.ts`), which forwards requests to OpenAI (model `gpt-6.2-sol`) with the key kept as a Worker secret. It uses the Responses API and translates to and from the simpler message format the app sends. `npm run dev` runs the same Worker locally. Deploying the API manually uses `npx cf deploy`; pushing to `main` does not deploy the website or API.
 - Designs and flows live in Figma: https://www.figma.com/design/s4SQwqApXLH2csYyEfSJtm

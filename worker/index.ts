@@ -1,10 +1,9 @@
 /**
- * The site's server. Cloudflare serves the built app straight from static assets; only /api/*
- * reaches this code (see runWorkerFirst in cloudflare.config.ts). POST /api/chat forwards the
- * conversation to OpenAI with a key the browser never sees. Locally, `npm run dev` runs this same
- * Worker inside Vite and reads OPENAI_API_KEY from .env.local.
+ * Grandma's API server. POST /api/chat forwards the conversation to OpenAI without exposing the
+ * key to the app. Locally, `npm run dev` runs this Worker inside Vite and reads OPENAI_API_KEY
+ * from .env.local. The Worker does not serve the web app.
  */
-interface Env { OPENAI_API_KEY: string; OPENAI_MODEL: string; OPENAI_REASONING_EFFORT: string; ASSETS: Fetcher }
+interface Env { OPENAI_API_KEY: string; OPENAI_MODEL: string; OPENAI_REASONING_EFFORT: string }
 
 // Guard rails so a public URL can't run up the OpenAI bill
 const MAX_MESSAGES = 40
@@ -25,10 +24,9 @@ function throttled(ip: string): boolean {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
-    if (url.pathname !== '/api/chat') return env.ASSETS.fetch(req)
-
     const reply = (status: number, body: unknown) =>
       new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    if (url.pathname !== '/api/chat') return reply(404, { error: 'Not found' })
 
     // Same address as the site, so no cross-site access is granted; also refuse posts that say they
     // come from another site (a browser always sends Origin on POST)

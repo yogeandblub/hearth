@@ -8,7 +8,7 @@ import type { Card, Message } from '../state/store'
 import { coverage } from './coverage'
 import { longDate, dateFor, todayIndex } from './dates'
 
-// Served by worker/index.ts, both in `npm run dev` and on Cloudflare
+// Served by worker/index.ts, both in `npm run dev` and by Grandma's Cloudflare API Worker
 const ENDPOINT = '/api/chat'
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
