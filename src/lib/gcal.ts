@@ -3,8 +3,8 @@
 // Runs entirely in the browser with Google Identity Services: the user signs in with a
 // Google popup and grants read access to free/busy times only (no event titles or details).
 // The OAuth client ID is public by design, so it is safe in a static site. Set it in
-// .env.local as VITE_GOOGLE_CLIENT_ID, and add the site's origins to that client in
-// Google Cloud Console (http://localhost:5173 and https://hearth.cdantonio-portfolio.workers.dev).
+// .env.local as VITE_GOOGLE_CLIENT_ID, and add http://localhost:5173 as an authorised origin
+// to that client in Google Cloud Console. The web prototype is not hosted publicly.
 import type { Week } from '../data/types'
 import { dateFor } from './dates'
 
